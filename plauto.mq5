@@ -104,7 +104,7 @@ int OnInit()
    if(!GlobalVariableCheck(gv + "init"))
       GVSet("init", InpInitialBalance > 0 ? InpInitialBalance : AccountInfoDouble(ACCOUNT_BALANCE));
    trade.SetDeviationInPoints(20);
-   EventSetTimer(1); // multi-símbolo: OnTick só dispara para o símbolo do gráfico
+   EventSetTimer(MQLInfoInteger(MQL_TESTER) ? 60 : 1); // multi-símbolo: OnTick só dispara para o símbolo do gráfico; 60s no testador (17x mais rápido, mesmo resultado)
    return INIT_SUCCEEDED;
 }
 
@@ -230,6 +230,17 @@ double Level(int i)
    return lvl;
 }
 
+//--- sessão de negociação aberta agora? Evita ordens no candle das 00:00 com o mercado fechado (perdia o sinal)
+bool SessionOpen(string s)
+{
+   MqlDateTime t; TimeToStruct(TimeCurrent(), t);
+   datetime now = (datetime)(t.hour * 3600 + t.min * 60 + t.sec), from, to;
+   uint k = 0;
+   for(; SymbolInfoSessionTrade(s, (ENUM_DAY_OF_WEEK)t.day_of_week, k, from, to); k++)
+      if(now >= from && now < to) return true;
+   return k == 0 && t.day_of_week != SATURDAY && t.day_of_week != SUNDAY; // corretora sem sessões cadastradas: não trava o robô
+}
+
 double Lots(string s, double slDist)
 {
    double tv = SymbolInfoDouble(s, SYMBOL_TRADE_TICK_VALUE_LOSS), ts = SymbolInfoDouble(s, SYMBOL_TRADE_TICK_SIZE);
@@ -270,6 +281,7 @@ void ManageExits()
       long magic = PositionGetInteger(POSITION_MAGIC);
       if(!IsMine(magic)) continue;
       string s = PositionGetString(POSITION_SYMBOL);
+      if(!SessionOpen(s)) continue;
       bool buy = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
       ENUM_TIMEFRAMES tf = magic == InpMagic ? InpTF : InpLagTF;
       int held = iBarShift(s, tf, (datetime)PositionGetInteger(POSITION_TIME));
@@ -318,7 +330,7 @@ void LaggardModule()
       double g = LagGap(syms[i]);
       if(g >= bestGap) { bestGap = g; best = i; }
    }
-   if(best >= 0 && CountOpen() < InpMaxOpen) Open(best, true, 0, InpMagic + 1, StringFormat("BNF Lag %.1f%%", bestGap));
+   if(best >= 0 && CountOpen() < InpMaxOpen && SessionOpen(syms[best])) Open(best, true, 0, InpMagic + 1, StringFormat("BNF Lag %.1f%%", bestGap));
 }
 
 void KairiModule()
@@ -326,7 +338,7 @@ void KairiModule()
    for(int i = 0; i < ArraySize(syms); i++)
    {
       datetime bar = iTime(syms[i], InpTF, 0);
-      if(bar == 0 || bar == lastBar[i]) continue;
+      if(bar == 0 || bar == lastBar[i] || !SessionOpen(syms[i])) continue; // fechado: tenta de novo no próximo tick
       lastBar[i] = bar;
       if(HasPos(syms[i]) || CountOpen() >= InpMaxOpen) continue;
       double k, lvl = Level(i);

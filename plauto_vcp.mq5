@@ -39,7 +39,8 @@ input double          InpMinBodyPct   = 50.0;      // Corpo do candle de rompime
 input int             InpTriggerBars  = 2;         // Barras de validade da entrada na máxima do candle de rompimento
 
 input group "Saída"
-input bool            InpStopLastLow  = true;      // Stop abaixo do último fundo (false = mínima do candle de rompimento)
+input bool            InpStopLastLow  = true;      // Stop abaixo do último fundo antes do rompimento (false = mínima do candle de rompimento)
+input int             InpStopBars     = 5;         // "Último fundo" = mínima das N barras antes do candle de rompimento (vídeo: 253,9 no MPC)
 input double          InpStopBufATR   = 0.1;       // Folga do stop em ATR(14)
 input bool            InpTrailSwings  = true;      // Sobe o stop para baixo de cada novo fundo
 input bool            InpExitMA50     = false;     // Sai no fechamento abaixo da MA50
@@ -204,8 +205,8 @@ void Push(double &sp[], int &ss[], int &st[], int &cnt, double px, int sh, int t
 }
 
 //--- VCP na barra fechada 1 (= candle de rompimento). Arrays em série: índice = shift.
-//    Preenche pivot (resistência da última contração) e lastLow (fundo da última contração).
-bool FindVCP(int i, double &pivot, double &lastLow, string &desc)
+//    Preenche pivot (resistência da contração final).
+bool FindVCP(int i, double &pivot, string &desc)
 {
    string s = syms[i];
    int n = InpBaseBars + 2, k = InpSwing;
@@ -274,7 +275,6 @@ bool FindVCP(int i, double &pivot, double &lastLow, string &desc)
    if(depths[0] > InpMaxLastPct || depths[nC - 1] > InpMaxFirstPct) return false;
 
    pivot   = sp[cnt - 2];                        // topo da contração final = resistência (vídeo 12:35, print do gatilho)
-   lastLow = sp[cnt - 1];
    int lastH = ss[cnt - 2];
 
    //--- rompimento: candle 1 fecha acima do pivô, é o primeiro a fazer isso, com corpo e volume
@@ -291,12 +291,12 @@ bool FindVCP(int i, double &pivot, double &lastLow, string &desc)
       if(avg <= 0 || v[1] < avg * InpBreakVolMult) return false;          // expansão no rompimento
       if(InpVolHighest)                                                   // "olha como é o maior volume" (16:17)
          for(int j = 2; j < 2 + InpVolMA && j < n; j++) if(v[j] > v[1]) return false;
-      if(InpVolDryUp)
+      if(InpVolDryUp)   // volume menor no resto da base do que na 1ª contração (no exemplo do vídeo o volume sobe nos 2-3 candles antes do rompimento, por isso não se mede só a pausa final)
       {
-         double vFirst = 0, vLast = 0; int nF = 0, nL = 0;
-         for(int j = ss[firstH]; j >= ss[firstH + 1]; j--) { vFirst += (double)v[j]; nF++; }
-         for(int j = lastH; j >= ss[cnt - 1]; j--)         { vLast  += (double)v[j]; nL++; }
-         if(nF == 0 || nL == 0 || vLast / nL >= vFirst / nF) return false; // volume secando na base
+         double vFirst = 0, vRest = 0; int nF = 0, nR = 0;
+         for(int j = ss[firstH]; j >= ss[firstH + 1]; j--)  { vFirst += (double)v[j]; nF++; }
+         for(int j = ss[firstH + 1] - 1; j >= 2; j--)       { vRest  += (double)v[j]; nR++; }
+         if(nF == 0 || nR == 0 || vRest / nR >= vFirst / nF) return false;
       }
    }
 
@@ -321,11 +321,12 @@ void Scan(int i)
 {
    string s = syms[i];
    if(PosTicket(s) > 0 || !TrendTemplate(i)) return;
-   double pivot, lastLow; string desc;
-   if(!FindVCP(i, pivot, lastLow, desc)) return;
+   double pivot; string desc;
+   if(!FindVCP(i, pivot, desc)) return;
    double buf = Buf(hATR[i], 1) * InpStopBufATR;
-   trigPrice[i] = iHigh(s, InpTF, 1);
-   trigSL[i]    = (InpStopLastLow ? lastLow : iLow(s, InpTF, 1)) - buf;
+   trigPrice[i] = iHigh(s, InpTF, 1);            // entrada na superação da máxima do candle de rompimento (vídeo 16:26-16:45)
+   // stop "protegido" abaixo do último fundo, não na mínima do candle anterior ao rompimento (vídeo 16:35-17:06)
+   trigSL[i]    = (InpStopLastLow ? iLow(s, InpTF, iLowest(s, InpTF, MODE_LOW, InpStopBars, 2)) : iLow(s, InpTF, 1)) - buf;
    trigTime[i]  = iTime(s, InpTF, 0);
    PrintFormat("%s: %s | pivô %.5g | entrada acima de %.5g | stop %.5g", s, desc, pivot, trigPrice[i], trigSL[i]);
 }

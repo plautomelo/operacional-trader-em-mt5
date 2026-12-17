@@ -3,7 +3,7 @@
 Fonte: vídeo https://www.youtube.com/watch?v=POgCaHQgIHQ — arquivo do vídeo enviado pelo usuário (quadros
 analisados de 8:40 a 18:30) + transcrição.
 
-Robô: `plauto_vcp.mq5` (só compra, multi-ativo, mesma gestão de mesa do `plauto`).
+Robô: `Minervini_VCP.mq5` (só compra, multi-ativo, mesma gestão de mesa do `BNF_Kotegawa`).
 
 ## 1. Regras extraídas
 

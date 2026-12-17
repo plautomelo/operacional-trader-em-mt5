@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//| plauto_vcp.mq5                                                   |
+//| Minervini_VCP.mq5                                                   |
 //| Operacional Mark Minervini: Trend Template (estágio 2) + VCP     |
 //| (Volatility Contraction Pattern), só compra, com gestão de risco |
 //| para mesa proprietária. Ver OPERACIONAL_VCP.md                   |
@@ -87,7 +87,7 @@ int OnInit()
       n = StringSplit(list, ',', syms);
    }
    if(n <= 0) return INIT_PARAMETERS_INCORRECT;
-   PrintFormat("plauto VCP: %d ativos carregados", n);
+   PrintFormat("Minervini VCP: %d ativos carregados", n);
    ArrayResize(hFast, n); ArrayResize(hMid, n); ArrayResize(hSlow, n); ArrayResize(hATR, n);
    ArrayResize(lastBar, n); ArrayResize(trigTime, n); ArrayResize(trigPrice, n); ArrayResize(trigSL, n);
    for(int i = 0; i < n; i++)
@@ -156,7 +156,7 @@ bool RiskGuard()
    double today = t.year * 10000 + t.mon * 100 + t.day;
    double init  = GV("init", bal);
 
-   if(GV("halt", 0) > 0) { if(CountOpen() > 0) CloseAll("parado"); Comment("PLAUTO VCP PARADO: ", GV("halt", 0) == 1 ? "drawdown máximo" : "meta atingida"); return false; }
+   if(GV("halt", 0) > 0) { if(CountOpen() > 0) CloseAll("parado"); Comment("MINERVINI VCP PARADO: ", GV("halt", 0) == 1 ? "drawdown máximo" : "meta atingida"); return false; }
 
    if(GV("day", 0) != today) { GVSet("day", today); GVSet("dayStart", MathMax(bal, eq)); }
    double dayStart = GV("dayStart", bal);
@@ -166,13 +166,13 @@ bool RiskGuard()
    if(eq <= ddBase * (1 - InpMaxDDPct / 100)) { CloseAll("DD máximo"); GVSet("halt", 1); return false; }
    if(InpTargetPct > 0 && eq >= init * (1 + InpTargetPct / 100)) { CloseAll("meta"); GVSet("halt", 2); return false; }
    if(dayStart - eq >= dayStart * InpDailyLossPct / 100) { if(CountOpen() > 0) CloseAll("perda diária"); GVSet("blockDay", today); }
-   if(GV("blockDay", 0) == today) { Comment("PLAUTO VCP: perda diária atingida, volta amanhã"); return false; }
+   if(GV("blockDay", 0) == today) { Comment("MINERVINI VCP: perda diária atingida, volta amanhã"); return false; }
 
    int mins = t.hour * 60 + t.min;
    if(InpEODClose && mins >= InpEODHour * 60 + InpEODMinute) { if(CountOpen() > 0) CloseAll("fim do dia"); return false; }
    if(InpFridayClose && t.day_of_week == 5 && t.hour >= InpFridayHour) { if(CountOpen() > 0) CloseAll("sexta"); return false; }
 
-   Comment(StringFormat("PLAUTO VCP | equity %.2f | dia %.2f%% (lim %.1f) | DD %.2f%% (lim %.1f) | meta %.2f%%/%.1f",
+   Comment(StringFormat("MINERVINI VCP | equity %.2f | dia %.2f%% (lim %.1f) | DD %.2f%% (lim %.1f) | meta %.2f%%/%.1f",
            eq, (eq - dayStart) / dayStart * 100, InpDailyLossPct, (eq - ddBase) / ddBase * 100, InpMaxDDPct,
            (eq - init) / init * 100, InpTargetPct));
    return true;
@@ -365,7 +365,7 @@ void TryEntry(int i)
    trigPrice[i] = 0;                             // uma tentativa por sinal
    if(lots <= 0 || trigSL[i] >= ask) { Print(s, ": stop inválido ou lote abaixo do mínimo para o risco"); return; }
    trade.SetTypeFillingBySymbol(s);
-   if(!trade.Buy(lots, s, ask, NormalizeDouble(trigSL[i], (int)SymbolInfoInteger(s, SYMBOL_DIGITS)), 0, "plauto VCP"))
+   if(!trade.Buy(lots, s, ask, NormalizeDouble(trigSL[i], (int)SymbolInfoInteger(s, SYMBOL_DIGITS)), 0, "Minervini VCP"))
       Print(s, " compra falhou: ", trade.ResultRetcodeDescription());
 }
 

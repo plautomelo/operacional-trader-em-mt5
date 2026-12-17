@@ -1,10 +1,10 @@
 # Como rodar o backtest no MT5 (histórico 100% de qualidade)
 
-O robô é o `plauto.mq5` da raiz do repositório. "100% de qualidade" no MT5 é o modelo
+O robô é o `BNF_Kotegawa.mq5` da raiz do repositório. "100% de qualidade" no MT5 é o modelo
 **"Cada tick com base em ticks reais"** (*Every tick based on real ticks*), que usa os ticks reais da corretora.
 
 ## 1. Instalar o robô
-1. No MT5: **Arquivo → Abrir pasta de dados → MQL5 → Experts**. Copie `plauto.mq5` para lá.
+1. No MT5: **Arquivo → Abrir pasta de dados → MQL5 → Experts**. Copie `BNF_Kotegawa.mq5` para lá.
 2. Abra no **MetaEditor** (F4) e compile (F7). Deve terminar com **0 erros**. Avisos podem ser ignorados.
    Se der erro, mande o texto da aba "Erros" que eu corrijo.
 3. Copie `plauto_mesa_forex.set` para **MQL5 → Profiles → Tester**.
@@ -12,7 +12,7 @@ O robô é o `plauto.mq5` da raiz do repositório. "100% de qualidade" no MT5 é
 ## 2. Configurar o testador (Ctrl+R)
 | Campo | Valor |
 |---|---|
-| Expert | `plauto` |
+| Expert | `BNF_Kotegawa` |
 | Símbolo | `EURUSD` (o gráfico só "hospeda" o robô; a cesta vem do `InpSymbols`) |
 | Período | `D1` |
 | Datas | Personalizado — ver tabela abaixo |

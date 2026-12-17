@@ -1,0 +1,1 @@
+# operacional-trader-em-mt5

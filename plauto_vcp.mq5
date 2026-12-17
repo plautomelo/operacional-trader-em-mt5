@@ -8,7 +8,7 @@
 #include <Trade\Trade.mqh>
 
 input group "Universo"
-input string          InpSymbols      = "";        // Símbolos separados por vírgula (vazio = gráfico atual)
+input string          InpSymbols      = "";        // Símbolos separados por vírgula (vazio ou * = todos da Observação do Mercado)
 input string          InpBenchmark    = "";        // Referência p/ força relativa (ex.: US500, IBOV). Vazio = ignora
 input ENUM_TIMEFRAMES InpTF           = PERIOD_D1; // Vídeo: diário
 
@@ -72,10 +72,22 @@ void   GVSet(string k, double v) { GlobalVariableSet(gv + k, v); }
 
 int OnInit()
 {
-   string list = InpSymbols == "" ? _Symbol : InpSymbols;
-   StringReplace(list, " ", "");
-   int n = StringSplit(list, ',', syms);
+   int n = 0;
+   if(InpSymbols == "" || InpSymbols == "*")     // varre todos os ativos da Observação do Mercado
+   {
+      n = SymbolsTotal(true);
+      if(n <= 0) return INIT_PARAMETERS_INCORRECT;
+      ArrayResize(syms, n);
+      for(int i = 0; i < n; i++) syms[i] = SymbolName(i, true);
+   }
+   else
+   {
+      string list = InpSymbols;
+      StringReplace(list, " ", "");
+      n = StringSplit(list, ',', syms);
+   }
    if(n <= 0) return INIT_PARAMETERS_INCORRECT;
+   PrintFormat("plauto VCP: %d ativos carregados", n);
    ArrayResize(hFast, n); ArrayResize(hMid, n); ArrayResize(hSlow, n); ArrayResize(hATR, n);
    ArrayResize(lastBar, n); ArrayResize(trigTime, n); ArrayResize(trigPrice, n); ArrayResize(trigSL, n);
    for(int i = 0; i < n; i++)

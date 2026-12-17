@@ -1,18 +1,18 @@
 # Como rodar o backtest no MT5 (histórico 100% de qualidade)
 
-O robô é o `BNF_Kairi_PropEA.mq5` da raiz do repositório. "100% de qualidade" no MT5 é o modelo
+O robô é o `plauto.mq5` da raiz do repositório. "100% de qualidade" no MT5 é o modelo
 **"Cada tick com base em ticks reais"** (*Every tick based on real ticks*), que usa os ticks reais da corretora.
 
 ## 1. Instalar o robô
-1. No MT5: **Arquivo → Abrir pasta de dados → MQL5 → Experts**. Copie `BNF_Kairi_PropEA.mq5` para lá.
+1. No MT5: **Arquivo → Abrir pasta de dados → MQL5 → Experts**. Copie `plauto.mq5` para lá.
 2. Abra no **MetaEditor** (F4) e compile (F7). Deve terminar com **0 erros**. Avisos podem ser ignorados.
    Se der erro, mande o texto da aba "Erros" que eu corrijo.
-3. Copie `BNF_mesa_forex.set` para **MQL5 → Profiles → Tester**.
+3. Copie `plauto_mesa_forex.set` para **MQL5 → Profiles → Tester**.
 
 ## 2. Configurar o testador (Ctrl+R)
 | Campo | Valor |
 |---|---|
-| Expert | `BNF_Kairi_PropEA` |
+| Expert | `plauto` |
 | Símbolo | `EURUSD` (o gráfico só "hospeda" o robô; a cesta vem do `InpSymbols`) |
 | Período | `D1` |
 | Datas | Personalizado — ver tabela abaixo |
@@ -22,7 +22,7 @@ O robô é o `BNF_Kairi_PropEA.mq5` da raiz do repositório. "100% de qualidade"
 | Alavancagem | a da mesa (ex.: 1:100) |
 | Otimização | Desativada |
 
-Na aba **Parâmetros**: botão direito → **Carregar** → `BNF_mesa_forex.set`. Ajuste:
+Na aba **Parâmetros**: botão direito → **Carregar** → `plauto_mesa_forex.set`. Ajuste:
 - `InpSymbols` e `InpRegimeSymbol` para os **nomes exatos** da sua corretora (ex.: `US500.cash`, `GER40.cash`, `EURUSD.raw`).
   Confira em **Observação do Mercado → Símbolos**. Nome errado = o robô não inicia ("Símbolo inválido" no Diário).
 - Para ações da B3, troque a lista (ex.: `PETR4,VALE3,ITUB4,BBDC4,ABEV3,AZUL4,TAEE11`) e `InpRegimeSymbol=IBOV` (ou `WIN$`).

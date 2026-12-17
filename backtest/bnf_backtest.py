@@ -1,4 +1,4 @@
-"""Backtest do BNF_Kairi_PropEA (módulo 1, parâmetros padrão) em ticks reais Dukascopy.
+"""Backtest do plauto (módulo 1, parâmetros padrão) em ticks reais Dukascopy.
 
 Indicadores no D1 (fechamento 17:00 Nova York, como servidores MT5 GMT+2/+3);
 entradas, SL, TP e regras da mesa executados tick a tick com bid/ask reais.

@@ -1,4 +1,4 @@
-; BNF_Kairi_PropEA - cesta estilo mesa forex/CFD. Ajuste InpSymbols/InpRegimeSymbol aos nomes da sua corretora.
+; plauto - cesta estilo mesa forex/CFD. Ajuste InpSymbols/InpRegimeSymbol aos nomes da sua corretora.
 InpSymbols=EURUSD,GBPUSD,AUDUSD,USDJPY,USDCAD,XAUUSD,US500,NAS100,GER40,BTCUSD
 InpKairiEnable=true
 InpTF=16408

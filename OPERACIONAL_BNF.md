@@ -4,7 +4,7 @@ Fonte: legenda automática PT do vídeo (22:33). Minutagem entre colchetes.
 
 ## 1. Regras extraídas, uma por uma
 
-| # | Regra do vídeo | Minuto | Implementação no EA (`BNF_Kairi_PropEA.mq5`) |
+| # | Regra do vídeo | Minuto | Implementação no EA (`plauto.mq5`) |
 |---|---|---|---|
 | 1 | Operar **contra a tendência** quando o mercado vende **em excesso** (medo); depois do exagero vem um repique | 05:25–06:17 | Módulo 1 (Kairi): compra no esticado para baixo |
 | 2 | Referência: **média de 25 períodos** | 06:22, 16:53 | `InpMAPeriod=25` |

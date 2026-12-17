@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//| BNF_Kairi_PropEA.mq5                                             |
+//| plauto.mq5                                                       |
 //| Operacional BNF (Takashi Kotegawa): Kairi vs SMA25 calibrado     |
 //| pela volatilidade + compra de retardatárias no bull market,      |
 //| com gestão de risco para mesa proprietária. Ver OPERACIONAL_BNF.md|
@@ -152,7 +152,7 @@ bool RiskGuard()
    double today = t.year * 10000 + t.mon * 100 + t.day;
    double init  = GV("init", bal);
 
-   if(GV("halt", 0) > 0) { if(CountOpen() > 0) CloseAll("parado"); Comment("BNF EA PARADO: ", GV("halt", 0) == 1 ? "drawdown máximo" : "meta atingida"); return false; }
+   if(GV("halt", 0) > 0) { if(CountOpen() > 0) CloseAll("parado"); Comment("PLAUTO PARADO: ", GV("halt", 0) == 1 ? "drawdown máximo" : "meta atingida"); return false; }
 
    if(GV("day", 0) != today) { GVSet("day", today); GVSet("dayStart", MathMax(bal, eq)); }
    double dayStart = GV("dayStart", bal);
@@ -162,13 +162,13 @@ bool RiskGuard()
    if(eq <= ddBase * (1 - InpMaxDDPct / 100)) { CloseAll("DD máximo"); GVSet("halt", 1); return false; }
    if(InpTargetPct > 0 && eq >= init * (1 + InpTargetPct / 100)) { CloseAll("meta"); GVSet("halt", 2); return false; }
    if(dayStart - eq >= dayStart * InpDailyLossPct / 100) { if(CountOpen() > 0) CloseAll("perda diária"); GVSet("blockDay", today); }
-   if(GV("blockDay", 0) == today) { Comment("BNF EA: perda diária atingida, volta amanhã"); return false; }
+   if(GV("blockDay", 0) == today) { Comment("PLAUTO: perda diária atingida, volta amanhã"); return false; }
 
    int mins = t.hour * 60 + t.min;
    if(InpEODClose && mins >= InpEODHour * 60 + InpEODMinute) { if(CountOpen() > 0) CloseAll("fim do dia"); return false; }
    if(InpFridayClose && t.day_of_week == 5 && t.hour >= InpFridayHour) { if(CountOpen() > 0) CloseAll("sexta"); return false; }
 
-   Comment(StringFormat("BNF EA | equity %.2f | dia %.2f%% (lim %.1f) | DD %.2f%% (lim %.1f) | meta %.2f%%/%.1f",
+   Comment(StringFormat("PLAUTO | equity %.2f | dia %.2f%% (lim %.1f) | DD %.2f%% (lim %.1f) | meta %.2f%%/%.1f",
            eq, (eq - dayStart) / dayStart * 100, InpDailyLossPct, (eq - ddBase) / ddBase * 100, InpMaxDDPct,
            (eq - init) / init * 100, InpTargetPct));
    return true;

@@ -31,8 +31,10 @@ input int             InpMaxContr     = 4;
 input double          InpMaxFirstPct  = 35.0;      // Maior correção aceita na 1ª contração
 input double          InpMaxLastPct   = 10.0;      // Última contração tem que ser apertada
 input bool            InpUseVolume    = true;      // Volume seca na base e expande no rompimento
-input double          InpBreakVolMult = 1.5;       // Volume do rompimento >= X * média
-input int             InpVolMA        = 50;
+input double          InpBreakVolMult = 1.2;       // Volume do rompimento >= X * média (exemplo do vídeo: 1,37x)
+input int             InpVolMA        = 21;        // Vídeo: média de 21 do volume
+input bool            InpVolHighest   = true;      // Rompimento com o maior volume das últimas InpVolMA barras
+input bool            InpVolDryUp     = true;      // Volume da última contração menor que o da primeira
 input double          InpMinBodyPct   = 50.0;      // Corpo do candle de rompimento >= X% do range
 input int             InpTriggerBars  = 2;         // Barras de validade da entrada na máxima do candle de rompimento
 
@@ -195,6 +197,12 @@ bool TrendTemplate(int i)
    return true;
 }
 
+void Push(double &sp[], int &ss[], int &st[], int &cnt, double px, int sh, int type)
+{
+   ArrayResize(sp, cnt + 1); ArrayResize(ss, cnt + 1); ArrayResize(st, cnt + 1);
+   sp[cnt] = px; ss[cnt] = sh; st[cnt] = type; cnt++;
+}
+
 //--- VCP na barra fechada 1 (= candle de rompimento). Arrays em série: índice = shift.
 //    Preenche pivot (resistência da última contração) e lastLow (fundo da última contração).
 bool FindVCP(int i, double &pivot, double &lastLow, string &desc)
@@ -210,6 +218,7 @@ bool FindVCP(int i, double &pivot, double &lastLow, string &desc)
       if(CopyTickVolume(s, InpTF, 0, n, v) != n) return false;
 
    //--- topos e fundos (fractal de k barras), da barra mais antiga para a mais nova, alternando
+   //    medidos no pavio: máxima do topo até mínima do fundo (régua do vídeo, 15:21)
    double sp[]; int ss[], st[]; // preço, shift, tipo (1 topo, -1 fundo)
    int cnt = 0;
    for(int j = n - 1 - k; j >= 2; j--)
@@ -228,34 +237,43 @@ bool FindVCP(int i, double &pivot, double &lastLow, string &desc)
          if(type == 1 ? px > sp[cnt - 1] : px < sp[cnt - 1]) { sp[cnt - 1] = px; ss[cnt - 1] = j; }
          continue;
       }
-      ArrayResize(sp, cnt + 1); ArrayResize(ss, cnt + 1); ArrayResize(st, cnt + 1);
-      sp[cnt] = px; ss[cnt] = j; st[cnt] = type; cnt++;
+      Push(sp, ss, st, cnt, px, j, type);
    }
-   if(cnt < 2) return false;
-   if(st[cnt - 1] == 1)                          // última contração sem fundo confirmado: usa a mínima desde o topo
+   if(cnt < 1) return false;
+   //--- contração final: a pausa curta logo abaixo da resistência, que ainda não tem topo/fundo confirmado
+   int span = ss[cnt - 1] - 2;                   // barras 2 .. (último swing - 1)
+   if(st[cnt - 1] == 1)                          // termina em topo: o fundo é a mínima depois dele
    {
-      int span = ss[cnt - 1] - 2;                // barras entre o topo (exclusive) e a barra 2
       if(span < 1) return false;
       int lo = ArrayMinimum(l, 2, span);
-      if(lo < 0) return false;
-      ArrayResize(sp, cnt + 1); ArrayResize(ss, cnt + 1); ArrayResize(st, cnt + 1);
-      sp[cnt] = l[lo]; ss[cnt] = lo; st[cnt] = -1; cnt++;
+      Push(sp, ss, st, cnt, l[lo], lo, -1);
    }
-
-   //--- contrações de trás para frente: cada uma tem que ser MENOR que a anterior (vídeo 9:56-10:52)
-   int nC = 0, firstH = -1;
-   double prevDepth = 0, depths[10];
-   for(int p = cnt - 1; p >= 1 && nC < MathMin(InpMaxContr, 10); p -= 2)
+   else if(span >= 1)                            // termina em fundo: topo mais alto depois dele e o recuo seguinte
    {
-      if(st[p] != -1 || st[p - 1] != 1) break;
+      int hi = ArrayMaximum(h, 2, span);
+      if(hi > 2)
+      {
+         int lo = ArrayMinimum(l, 2, hi - 2);
+         Push(sp, ss, st, cnt, h[hi], hi, 1);
+         Push(sp, ss, st, cnt, l[lo], lo, -1);
+      }
+   }
+   if(cnt < 2 || st[cnt - 1] != -1) return false;
+
+   //--- contrações de trás para frente, cada uma MAIOR que a seguinte (vídeo 9:56-10:52).
+   //    Recuos menores no meio da base são ruído e ficam de fora (exemplo do vídeo: 17,45% -> 12,5% -> aperto final)
+   int nC = 0, firstH = -1, maxC = MathMin(InpMaxContr, 10);
+   double depths[10];
+   for(int p = cnt - 1; p >= 1 && nC < maxC; p -= 2)
+   {
       double d = (sp[p - 1] - sp[p]) / sp[p - 1] * 100;
-      if(nC > 0 && d <= prevDepth) break;        // indo para trás, as correções crescem
-      depths[nC] = d; prevDepth = d; firstH = p - 1; nC++;
+      if(nC > 0 && d <= depths[nC - 1]) continue;
+      depths[nC] = d; firstH = p - 1; nC++;
    }
    if(nC < InpMinContr) return false;
    if(depths[0] > InpMaxLastPct || depths[nC - 1] > InpMaxFirstPct) return false;
 
-   pivot   = sp[cnt - 2];                        // topo da última contração = resistência
+   pivot   = sp[cnt - 2];                        // topo da contração final = resistência (vídeo 12:35, print do gatilho)
    lastLow = sp[cnt - 1];
    int lastH = ss[cnt - 2];
 
@@ -271,10 +289,15 @@ bool FindVCP(int i, double &pivot, double &lastLow, string &desc)
       for(int j = 2; j < 2 + InpVolMA && j < n; j++) avg += (double)v[j];
       avg /= MathMin(InpVolMA, n - 2);
       if(avg <= 0 || v[1] < avg * InpBreakVolMult) return false;          // expansão no rompimento
-      double vFirst = 0, vLast = 0; int nF = 0, nL = 0;
-      for(int j = ss[firstH]; j >= ss[firstH + 1]; j--) { vFirst += (double)v[j]; nF++; }
-      for(int j = lastH; j >= ss[cnt - 1]; j--)         { vLast  += (double)v[j]; nL++; }
-      if(nF == 0 || nL == 0 || vLast / nL >= vFirst / nF) return false;   // volume secando na base
+      if(InpVolHighest)                                                   // "olha como é o maior volume" (16:17)
+         for(int j = 2; j < 2 + InpVolMA && j < n; j++) if(v[j] > v[1]) return false;
+      if(InpVolDryUp)
+      {
+         double vFirst = 0, vLast = 0; int nF = 0, nL = 0;
+         for(int j = ss[firstH]; j >= ss[firstH + 1]; j--) { vFirst += (double)v[j]; nF++; }
+         for(int j = lastH; j >= ss[cnt - 1]; j--)         { vLast  += (double)v[j]; nL++; }
+         if(nF == 0 || nL == 0 || vLast / nL >= vFirst / nF) return false; // volume secando na base
+      }
    }
 
    desc = StringFormat("VCP %d contr:", nC);

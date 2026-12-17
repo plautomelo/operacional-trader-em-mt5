@@ -189,7 +189,10 @@ double HVLevel(string s)
 {
    int n = InpHVDays + 1;
    double cl[];
-   if(CopyClose(s, PERIOD_D1, 1, n, cl) != n) return -1;
+   // no testador o histórico antes da data inicial pode ser curto: usa o que houver (mín. 60 dias)
+   n = CopyClose(s, PERIOD_D1, 1, n, cl);
+   if(n < 61) { PrintFormat("%s: histórico D1 insuficiente para a volatilidade (%d barras)", s, n); return -1; }
+   if(n < InpHVDays + 1) PrintFormat("%s: volatilidade calculada com %d dias (pedido %d)", s, n - 1, InpHVDays);
    double sum = 0, sq = 0;
    for(int j = 1; j < n; j++) { double r = MathLog(cl[j] / cl[j - 1]); sum += r; sq += r * r; }
    int m = n - 1;

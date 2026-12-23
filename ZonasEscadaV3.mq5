@@ -1,6 +1,6 @@
 //+------------------------------------------------------------------+
 //| ZonasEscadaV3.mq5                                                  |
-//| Indicador proprio do Plauto - zonas + linha de virada + escada         |
+//| Indicador proprio do Plauto - zonas de suporte e resistencia + escada |
 //|                                                                  |
 //| O que faz:                                                       |
 //| - detecta zonas de oferta (teto) e demanda (chao) a partir de   |
@@ -20,37 +20,28 @@
 //| Buffers para um EA futuro ler com iCustom (shift 0 = sugestao    |
 //| atual; valores EMPTY_VALUE quando nao ha zona valida):           |
 //|  0 direcao maior (-1 queda, 0 lateral, +1 alta)                  |
-//|  1 linha de virada (historico, velas fechadas; SUAVIZADA se      |
-//|    InpViradaSuavizacao > 1)                                      |
-//|  2 cor da linha (0 verde/alta, 1 vermelha/queda)                 |
-//|  3 zona de oferta: borda inferior                                |
-//|  4 zona de oferta: borda superior                                |
-//|  5 zona de demanda: borda inferior                               |
-//|  6 zona de demanda: borda superior                               |
-//|  7 entrada 1 sugerida                                            |
-//|  8 entrada 2 sugerida                                            |
-//|  9 entrada 3 sugerida                                            |
-//| 10 stop sugerido                                                 |
-//| 11 meta sugerida                                                 |
-//| 12 estado da virada (-1 queda, 0 sem leitura, +1 alta)           |
-//| 13 evento de virada (+1 virou alta, -1 virou queda, 0 nada)      |
-//| 14 estado operacional (0 aguardando, 1 na zona, 2 virada ok,    |
-//|    3 lugar errado, 4 invalidado/sem permissao)                   |
-//| 15 qualidade da zona da escada (0 fraca, 1 media, 2 forte)       |
+//|  1 zona de oferta: borda inferior                                |
+//|  2 zona de oferta: borda superior                                |
+//|  3 zona de demanda: borda inferior                               |
+//|  4 zona de demanda: borda superior                               |
+//|  5 entrada 1 sugerida                                            |
+//|  6 entrada 2 sugerida                                            |
+//|  7 entrada 3 sugerida                                            |
+//|  8 stop sugerido                                                 |
+//|  9 meta sugerida                                                 |
+//| 10 estado operacional (0 aguardando, 1 na zona,                  |
+//|    4 sem permissao automatica)                                   |
+//| 11 qualidade da zona da escada (0 fraca, 1 media, 2 forte)       |
 //| Atencao: os buffers guardam a sugestao atual, nao um historico   |
 //| ponto a ponto do passado. Nao usar como backtest do indicador.   |
 //+------------------------------------------------------------------+
 #property copyright "Su + Plauto"
-#property version   "3.01"
+#property version   "3.02"
 #property indicator_chart_window
-#property indicator_buffers 16
-#property indicator_plots   2
+#property indicator_buffers 12
+#property indicator_plots   1
 #property indicator_type1   DRAW_NONE
 #property indicator_label1  "ZonasEscada direcao"
-#property indicator_type2   DRAW_COLOR_LINE
-#property indicator_color2  clrLimeGreen,clrIndianRed
-#property indicator_width2  2
-#property indicator_label2  "Linha de virada"
 
 enum ModoLadoEscada
   {
@@ -83,11 +74,7 @@ input double InpExtensaoEntrada3   = 1.00;     // Entrada 3: larguras alem da zo
 input double InpFolgaStopLarguras  = 0.50;     // Stop: larguras alem da entrada 3
 input double InpMetaLarguras       = 1.50;     // Meta: larguras a partir da entrada 1
 
-input group "Linha de virada"
-input int    InpViradaPeriodo      = 5;        // Velas da media de topos/fundos da virada
-input double InpViradaFolgaATR     = 1.50;     // Multiplicador ATR da linha de virada
-input int    InpViradaSuavizacao   = 8;        // Suavizacao da linha em velas (1 = sem suavizar)
-input bool   InpMostrarVirada      = true;     // Mostrar linha de virada
+input group "Historico de zonas"
 input bool   InpMostrarHistorico   = true;     // Mostrar zonas e setas do passado
 input int    InpMaxZonasHistorico  = 12;       // Maximo de zonas historicas por lado
 
@@ -116,16 +103,8 @@ double BufEntrada2[];
 double BufEntrada3[];
 double BufStop[];
 double BufMeta[];
-double BufViradaLinha[];
-double BufViradaCor[];
-double BufViradaEstado[];
-double BufViradaEvento[];
 double BufEstadoOperacional[];
 double BufQualidadeZona[];
-int    g_viradaEstado = 0;       // +1 alta/verde, -1 queda/vermelha
-double g_viradaLinha = EMPTY_VALUE;
-int    g_viradaEvento = 0;       // evento da ultima vela fechada
-
 int    g_handleATR = INVALID_HANDLE;
 int    g_handleEMARapida = INVALID_HANDLE;
 int    g_handleEMALenta = INVALID_HANDLE;
@@ -256,35 +235,26 @@ int OnInit()
    if(InpVelasConfirmacao < 1 || InpHistoricoVelas < 50 ||
       InpEMARapida < 2 || InpEMALenta <= InpEMARapida ||
       InpLote1 < 0.0 || InpLote2 < 0.0 || InpLote3 < 0.0 ||
-      (InpLote1 + InpLote2 + InpLote3) <= 0.0 ||
-      InpViradaPeriodo < 2 || InpViradaFolgaATR < 0.0 ||
-      InpViradaSuavizacao < 1)
+      (InpLote1 + InpLote2 + InpLote3) <= 0.0)
      {
-      Print("ZonasEscadaV3: parametros invalidos. Confira confirmacao, historico, EMAs, lotes e suavizacao.");
+      Print("ZonasEscadaV3: parametros invalidos. Confira confirmacao, historico, EMAs e lotes.");
       return INIT_PARAMETERS_INCORRECT;
      }
 
-   // Ordem importante: o plot da linha colorida usa os buffers 1 e 2.
    SetIndexBuffer(0, BufDirecao, INDICATOR_DATA);
-   SetIndexBuffer(1, BufViradaLinha, INDICATOR_DATA);
-   SetIndexBuffer(2, BufViradaCor, INDICATOR_COLOR_INDEX);
-   SetIndexBuffer(3, BufOfertaBaixo, INDICATOR_DATA);
-   SetIndexBuffer(4, BufOfertaAlto, INDICATOR_DATA);
-   SetIndexBuffer(5, BufDemandaBaixo, INDICATOR_DATA);
-   SetIndexBuffer(6, BufDemandaAlto, INDICATOR_DATA);
-   SetIndexBuffer(7, BufEntrada1, INDICATOR_DATA);
-   SetIndexBuffer(8, BufEntrada2, INDICATOR_DATA);
-   SetIndexBuffer(9, BufEntrada3, INDICATOR_DATA);
-   SetIndexBuffer(10, BufStop, INDICATOR_DATA);
-   SetIndexBuffer(11, BufMeta, INDICATOR_DATA);
-   SetIndexBuffer(12, BufViradaEstado, INDICATOR_DATA);
-   SetIndexBuffer(13, BufViradaEvento, INDICATOR_DATA);
-   SetIndexBuffer(14, BufEstadoOperacional, INDICATOR_DATA);
-   SetIndexBuffer(15, BufQualidadeZona, INDICATOR_DATA);
+   SetIndexBuffer(1, BufOfertaBaixo, INDICATOR_DATA);
+   SetIndexBuffer(2, BufOfertaAlto, INDICATOR_DATA);
+   SetIndexBuffer(3, BufDemandaBaixo, INDICATOR_DATA);
+   SetIndexBuffer(4, BufDemandaAlto, INDICATOR_DATA);
+   SetIndexBuffer(5, BufEntrada1, INDICATOR_DATA);
+   SetIndexBuffer(6, BufEntrada2, INDICATOR_DATA);
+   SetIndexBuffer(7, BufEntrada3, INDICATOR_DATA);
+   SetIndexBuffer(8, BufStop, INDICATOR_DATA);
+   SetIndexBuffer(9, BufMeta, INDICATOR_DATA);
+   SetIndexBuffer(10, BufEstadoOperacional, INDICATOR_DATA);
+   SetIndexBuffer(11, BufQualidadeZona, INDICATOR_DATA);
 
    PlotIndexSetInteger(0, PLOT_DRAW_TYPE, DRAW_NONE);
-   PlotIndexSetInteger(1, PLOT_DRAW_TYPE, InpMostrarVirada ? DRAW_COLOR_LINE : DRAW_NONE);
-   PlotIndexSetDouble(1, PLOT_EMPTY_VALUE, EMPTY_VALUE);
    IndicatorSetString(INDICATOR_SHORTNAME, "ZonasEscadaV3");
    IndicatorSetInteger(INDICATOR_DIGITS, _Digits);
 
@@ -350,129 +320,6 @@ void AdicionarSwing(Zona &zonas[], bool oferta, double baixo, double alto,
 //+------------------------------------------------------------------+
 
 //+------------------------------------------------------------------+
-//| Linha de virada propria, somente velas fechadas                  |
-//| Conceito aberto inspirado na leitura visual do Plauto:           |
-//| - bandas pelo meio da vela mais/menos multiplicador de ATR;      |
-//| - banda final so anda a favor, sem saltos descompassados;        |
-//| - vira alta quando a vela fecha acima da banda superior anterior;|
-//| - vira queda quando fecha abaixo da banda inferior anterior.     |
-//| A linha so anda a favor depois da virada. Evento so em vela      |
-//| fechada; a vela em formacao nao confirma virada.                 |
-//| Suavizacao (InpViradaSuavizacao > 1): so o DESENHO e arredondado |
-//| por uma EMA que reinicia a cada virada; a decisao de virar usa   |
-//| sempre a banda crua.                                             |
-//+------------------------------------------------------------------+
-void CalcularVirada(const int rates_total,
-                    const double &high[],
-                    const double &low[],
-                    const double &close[],
-                    double atrAtual)
-  {
-   ArrayInitialize(BufViradaLinha, EMPTY_VALUE);
-   ArrayInitialize(BufViradaCor, 0.0);
-   ArrayInitialize(BufViradaEstado, EMPTY_VALUE);
-   ArrayInitialize(BufViradaEvento, 0.0);
-   g_viradaEstado = 0;
-   g_viradaLinha = EMPTY_VALUE;
-   g_viradaEvento = 0;
-
-   int ultimaFechada = rates_total - 2;
-   int inicio = MathMax(InpPeriodoATR + 2, InpViradaPeriodo + 2);
-   if(ultimaFechada < inicio || atrAtual <= 0.0)
-      return;
-
-   double atrHistorico[];
-   int copiados = CopyBuffer(g_handleATR, 0, 0, rates_total, atrHistorico);
-   bool temAtrHistorico = (copiados >= rates_total - 1);
-
-   int estado = 0;
-   double bandaSuperiorFinal = EMPTY_VALUE;
-   double bandaInferiorFinal = EMPTY_VALUE;
-
-   for(int i = inicio; i <= ultimaFechada; i++)
-     {
-      double atr = atrAtual;
-      if(temAtrHistorico && atrHistorico[i] > 0.0 && atrHistorico[i] != EMPTY_VALUE)
-         atr = atrHistorico[i];
-      double meio = (high[i] + low[i]) * 0.5;
-      double bandaSuperiorBasica = meio + InpViradaFolgaATR * atr;
-      double bandaInferiorBasica = meio - InpViradaFolgaATR * atr;
-
-      if(bandaSuperiorFinal == EMPTY_VALUE || bandaInferiorFinal == EMPTY_VALUE)
-        {
-         bandaSuperiorFinal = bandaSuperiorBasica;
-         bandaInferiorFinal = bandaInferiorBasica;
-         estado = (close[i] >= meio ? 1 : -1);
-        }
-      else
-        {
-         double superiorAnterior = bandaSuperiorFinal;
-         double inferiorAnterior = bandaInferiorFinal;
-         if(bandaSuperiorBasica < superiorAnterior || close[i - 1] > superiorAnterior)
-            bandaSuperiorFinal = bandaSuperiorBasica;
-         else
-            bandaSuperiorFinal = superiorAnterior;
-         if(bandaInferiorBasica > inferiorAnterior || close[i - 1] < inferiorAnterior)
-            bandaInferiorFinal = bandaInferiorBasica;
-         else
-            bandaInferiorFinal = inferiorAnterior;
-
-         int novoEstado = estado;
-         if(close[i] > superiorAnterior)
-            novoEstado = 1;
-         else if(close[i] < inferiorAnterior)
-            novoEstado = -1;
-         int evento = 0;
-         if(novoEstado != estado)
-           {
-            evento = novoEstado;
-            estado = novoEstado;
-           }
-         double linha = (estado > 0 ? bandaInferiorFinal : bandaSuperiorFinal);
-         BufViradaLinha[i] = linha;
-         BufViradaCor[i] = (estado > 0 ? 0.0 : 1.0);
-         BufViradaEstado[i] = estado;
-         BufViradaEvento[i] = evento;
-         if(i == ultimaFechada)
-           {
-            g_viradaEstado = estado;
-            g_viradaLinha = linha;
-            g_viradaEvento = evento;
-           }
-         continue;
-        }
-
-      double linhaInicial = (estado > 0 ? bandaInferiorFinal : bandaSuperiorFinal);
-      BufViradaLinha[i] = linhaInicial;
-      BufViradaCor[i] = (estado > 0 ? 0.0 : 1.0);
-      BufViradaEstado[i] = estado;
-      BufViradaEvento[i] = 0;
-      if(i == ultimaFechada)
-        {
-         g_viradaEstado = estado;
-         g_viradaLinha = linhaInicial;
-         g_viradaEvento = 0;
-        }
-     }
-
-   // Arredonda a linha: EMA dentro de cada tendencia, reiniciando a cada virada.
-   // A decisao de virar continua usando a banda crua; so o desenho muda.
-   if(InpViradaSuavizacao > 1)
-     {
-      double k = 2.0 / (InpViradaSuavizacao + 1.0), s = EMPTY_VALUE;
-      for(int i = inicio; i <= ultimaFechada; i++)
-        {
-         if(BufViradaLinha[i] == EMPTY_VALUE)
-            continue;
-         s = (s == EMPTY_VALUE || BufViradaEvento[i] != 0.0)
-             ? BufViradaLinha[i] : s + k * (BufViradaLinha[i] - s);
-         BufViradaLinha[i] = s;
-        }
-      g_viradaLinha = BufViradaLinha[ultimaFechada];
-     }
-  }
-
-//+------------------------------------------------------------------+
 //| Qualidade simples da zona: toques e idade                        |
 //| 2 forte, 1 media, 0 fraca. Nao e promessa, e filtro de tamanho.  |
 //+------------------------------------------------------------------+
@@ -524,7 +371,6 @@ int OnCalculate(const int rates_total,
       return prev_calculated;
    double atr = atrArray[0];
    int direcao = DirecaoMaior();
-   CalcularVirada(rates_total, high, low, close, atr);
 
    int inicio = MathMax(InpVelasConfirmacao, rates_total - InpHistoricoVelas);
    int fimSwing = ultimaFechada - InpVelasConfirmacao;
@@ -705,8 +551,7 @@ int OnCalculate(const int rates_total,
      }
 
 
-   // Estado operacional do conhecimento Plauto + Su:
-   // zona diz onde olhar, virada diz quando entrar, risco manda no tamanho.
+   // Estado operacional: a zona diz onde olhar; o risco manda no tamanho.
    int estadoOperacional = 0;
    int qualidadeEscada = 0;
    string veredito = "AGUARDANDO ZONA";
@@ -717,29 +562,7 @@ int OnCalculate(const int rates_total,
    if(precoNoTeto || precoNoChao)
      {
       estadoOperacional = 1;
-      veredito = "DENTRO DA ZONA - aguardando virada";
-     }
-   if(temEscada && idxEscada >= 0)
-     {
-      bool naZonaEscada = escadaVenda ? precoNoTeto : precoNoChao;
-      bool viradaFavor = escadaVenda ? (g_viradaEstado < 0) : (g_viradaEstado > 0);
-      if(naZonaEscada && viradaFavor)
-        {
-         estadoOperacional = 2;
-         veredito = escadaVenda ? "VIRADA VERMELHA NO TETO - primeira camada permitida"
-                                : "VIRADA VERDE NO CHAO - primeira camada permitida";
-        }
-      else if(naZonaEscada && !viradaFavor && g_viradaEstado != 0)
-        {
-         estadoOperacional = 1;
-         veredito = "NA ZONA, SEM VIRADA A FAVOR - nao entrar ainda";
-        }
-     }
-   // Lugar errado: virada verde dentro do teto ou vermelha dentro do chao.
-   if((precoNoTeto && g_viradaEstado > 0) || (precoNoChao && g_viradaEstado < 0))
-     {
-      estadoOperacional = 3;
-      veredito = "LUGAR ERRADO - virada contra a zona, nao resgatar";
+      veredito = "DENTRO DA ZONA - confirme no seu grafico antes de agir";
      }
    if(!temEscada && estadoOperacional == 0)
      {
@@ -776,20 +599,6 @@ int OnCalculate(const int rates_total,
                                 (zh.valida ? " valida" : " rompida/velha");
             DesenharTexto(nomeHist + "_TXT", zh.primeira, zh.alto, rotuloHist,
                           zh.oferta ? clrIndianRed : clrSeaGreen);
-           }
-         for(int i = MathMax(0, rates_total - InpHistoricoVelas); i < rates_total - 1; i++)
-           {
-            if(BufViradaEvento[i] == 0.0 || BufViradaEvento[i] == EMPTY_VALUE)
-               continue;
-            bool alta = BufViradaEvento[i] > 0;
-            string nomeSeta = g_prefixo + "SETA_" + IntegerToString(i);
-            if(ObjectFind(0, nomeSeta) < 0)
-               ObjectCreate(0, nomeSeta, alta ? OBJ_ARROW_UP : OBJ_ARROW_DOWN, 0,
-                            time[i], alta ? low[i] - atr * 0.25 : high[i] + atr * 0.25);
-            ObjectSetInteger(0, nomeSeta, OBJPROP_COLOR, alta ? clrLimeGreen : clrIndianRed);
-            ObjectSetInteger(0, nomeSeta, OBJPROP_WIDTH, 2);
-            ObjectSetInteger(0, nomeSeta, OBJPROP_SELECTABLE, false);
-            ObjectSetInteger(0, nomeSeta, OBJPROP_HIDDEN, true);
            }
         }
 
@@ -906,17 +715,6 @@ int OnCalculate(const int rates_total,
         }
       else
          painel += "Escada: sem permissao automatica agora (direcao lateral ou sem zona).\n";
-      string viradaTexto = (g_viradaEstado > 0 ? "VERDE / ALTA" :
-                            g_viradaEstado < 0 ? "VERMELHA / QUEDA" : "sem leitura");
-      painel += "Linha de virada (vela fechada): " + viradaTexto;
-      if(g_viradaLinha != EMPTY_VALUE)
-         painel += " em " + DoubleToString(g_viradaLinha, _Digits);
-      if(g_viradaEvento > 0)
-         painel += " | VIROU ALTA na ultima vela fechada";
-      else if(g_viradaEvento < 0)
-         painel += " | VIROU QUEDA na ultima vela fechada";
-      painel += "\n";
-
       double saldoConta = AccountInfoDouble(ACCOUNT_EQUITY);
       if(saldoConta <= 0.0)
          saldoConta = AccountInfoDouble(ACCOUNT_BALANCE);
@@ -928,8 +726,6 @@ int OnCalculate(const int rates_total,
                 " | repique " + DoubleToString(riscoRepique, 2) + "\n";
       if(temEscada && risco > riscoPrincipal)
          painel += "ALERTA: risco da escada sugerida acima da trava principal. Reduzir lote ou nao entrar.\n";
-      if(estadoOperacional == 3)
-         painel += "ALERTA: nao adicionar para resgatar entrada no lugar errado.\n";
       painel += "Zona confirmada com atraso de " + IntegerToString(InpVelasConfirmacao) +
                 " velas. Confira antes de clicar. Somente demo ate validar.";
       Comment(painel);

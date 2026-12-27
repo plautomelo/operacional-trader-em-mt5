@@ -36,7 +36,7 @@
 //| ponto a ponto do passado. Nao usar como backtest do indicador.   |
 //+------------------------------------------------------------------+
 #property copyright "Su + Plauto"
-#property version   "3.06"
+#property version   "3.07"
 #property indicator_chart_window
 #property indicator_buffers 12
 #property indicator_plots   1
@@ -77,7 +77,7 @@ input double InpMetaLarguras       = 1.50;     // Meta: larguras a partir da ent
 input group "Precisao (teste das recomendacoes)"
 input bool   InpModoPrecisao       = true;     // Zona fina: mediana dos swings (false = uniao, como antes)
 input double InpMetadeMinATR       = 0.15;     // Meia-largura minima da zona (x ATR)
-input double InpMetadeMaxATR       = 0.50;     // Meia-largura maxima da zona (x ATR)
+input double InpMetadeMaxATR       = 0.25;     // Meia-largura maxima da zona (x ATR)
 input bool   InpMostrarDiaAnterior = true;     // Linhas: max/min/fech/ajuste do dia anterior
 
 input group "Historico de zonas"
@@ -216,6 +216,16 @@ void DesenharTexto(const string nome, datetime t, double preco,
    ObjectSetInteger(0, nome, OBJPROP_ANCHOR, ANCHOR_LEFT_LOWER);
    ObjectSetInteger(0, nome, OBJPROP_SELECTABLE, false);
    ObjectSetInteger(0, nome, OBJPROP_HIDDEN, true);
+  }
+
+//+------------------------------------------------------------------+
+// Escurece uma cor (fator 0..1) para a faixa virar so moldura; a linha central brilha.
+color Escurecer(color c, double fator)
+  {
+   int r = (int)((c & 0xFF) * fator);
+   int g = (int)(((c >> 8) & 0xFF) * fator);
+   int b = (int)(((c >> 16) & 0xFF) * fator);
+   return (color)(r | (g << 8) | (b << 16));
   }
 
 //+------------------------------------------------------------------+
@@ -851,19 +861,20 @@ int OnCalculate(const int rates_total,
             usados[melhor] = true;
             Zona z = zonas[melhor];
             string base = g_prefixo + (oferta ? "OFERTA_" : "DEMANDA_") + IntegerToString(desenhadas);
+            color corZona = oferta ? InpCorOferta : InpCorDemanda;
             DesenharRetangulo(base, z.primeira, fim, z.baixo, z.alto,
-                              oferta ? InpCorOferta : InpCorDemanda);
+                              InpModoPrecisao ? Escurecer(corZona, 0.45) : corZona);
             if(InpModoPrecisao)
                DesenharLinha(base + "_L", z.primeira, fim, (z.baixo + z.alto) * 0.5,
-                             oferta ? InpCorOferta : InpCorDemanda, STYLE_SOLID, 1);
+                             clrWhiteSmoke, STYLE_SOLID, 1);
             int idade = ultimaFechada - z.indiceUltimo;
             string rotulo = (oferta ? "T " : "C ") +
                             DoubleToString(z.baixo, _Digits) + "-" +
                             DoubleToString(z.alto, _Digits) +
                             " | " + IntegerToString(z.toques) + "t | " +
                             IntegerToString(idade) + "v";
-            DesenharTexto(base + "_TXT", time[rates_total - 1], z.alto, rotulo,
-                          oferta ? InpCorOferta : InpCorDemanda);
+            // rotulo no meio do grafico (45 velas atras): nao colide com os rotulos da escada
+            DesenharTexto(base + "_TXT", time[MathMax(0, rates_total - 45)], z.alto, rotulo, corZona);
             desenhadas++;
            }
         }

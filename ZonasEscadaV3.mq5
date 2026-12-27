@@ -36,7 +36,7 @@
 //| ponto a ponto do passado. Nao usar como backtest do indicador.   |
 //+------------------------------------------------------------------+
 #property copyright "Su + Plauto"
-#property version   "3.07"
+#property version   "3.08"
 #property indicator_chart_window
 #property indicator_buffers 12
 #property indicator_plots   1
@@ -73,6 +73,9 @@ input double InpLote3              = 0.06;     // Lote da entrada 3 (uma largura
 input double InpExtensaoEntrada3   = 1.00;     // Entrada 3: larguras alem da zona
 input double InpFolgaStopLarguras  = 0.50;     // Stop: larguras alem da entrada 3
 input double InpMetaLarguras       = 1.50;     // Meta: larguras a partir da entrada 1
+input double InpEspacoMinATR       = 0.40;     // Espacamento minimo entre as entradas (x ATR)
+input int    InpToquesMinEscada    = 2;        // Visitas minimas da zona para sugerir a escada
+input double InpRRMinimo           = 1.00;     // R:R minimo da E1 sozinha (abaixo = NAO COMPENSA)
 
 input group "Precisao (teste das recomendacoes)"
 input bool   InpModoPrecisao       = true;     // Zona fina: mediana dos swings (false = uniao, como antes)
@@ -664,27 +667,52 @@ int OnCalculate(const int rates_total,
    double stop = EMPTY_VALUE, meta = EMPTY_VALUE;
    double precoMedio = 0.0, risco = 0.0, ganho = 0.0;
    int idxEscada = escadaVenda ? idxOferta : idxDemanda;
+   bool zonaFraca = false, metaLimitada = false, stopEmZona = false;
+   double rr1 = 0.0;
+   if(temEscada && idxEscada >= 0 && zonas[idxEscada].toques < InpToquesMinEscada)
+     {
+      temEscada = false;
+      zonaFraca = true;
+     }
 
    if(temEscada && idxEscada >= 0)
      {
       Zona z = zonas[idxEscada];
-      double w = Largura(z);
+      // Espacamento = largura da zona, nunca menos que InpEspacoMinATR x ATR
+      // (zona fina nao pode espremer a escada dentro do ruido).
+      double w = MathMax(Largura(z), InpEspacoMinATR * atr);
       if(escadaVenda)
         {
          entrada1 = z.baixo;
-         entrada2 = z.alto;
-         entrada3 = z.alto + w * InpExtensaoEntrada3;
+         entrada2 = entrada1 + w;
+         entrada3 = entrada2 + w * InpExtensaoEntrada3;
          stop = entrada3 + w * InpFolgaStopLarguras;
          meta = entrada1 - w * InpMetaLarguras;
         }
       else
         {
          entrada1 = z.alto;
-         entrada2 = z.baixo;
-         entrada3 = z.baixo - w * InpExtensaoEntrada3;
+         entrada2 = entrada1 - w;
+         entrada3 = entrada2 - w * InpExtensaoEntrada3;
          stop = entrada3 - w * InpFolgaStopLarguras;
          meta = entrada1 + w * InpMetaLarguras;
         }
+      for(int j = 0; j < ArraySize(zonas); j++)
+        {
+         if(!zonas[j].valida || j == idxEscada)
+            continue;
+         // stop dentro de outra zona valida = aviso
+         if(stop >= zonas[j].baixo && stop <= zonas[j].alto)
+            stopEmZona = true;
+         // meta nao passa do inicio da proxima zona contraria (espaco livre)
+         if(zonas[j].oferta == escadaVenda)
+            continue;
+         if(!escadaVenda && zonas[j].baixo > entrada1 && zonas[j].baixo < meta)
+           { meta = zonas[j].baixo; metaLimitada = true; }
+         if(escadaVenda && zonas[j].alto < entrada1 && zonas[j].alto > meta)
+           { meta = zonas[j].alto; metaLimitada = true; }
+        }
+      rr1 = MathAbs(meta - entrada1) / MathMax(MathAbs(stop - entrada1), _Point);
       double loteTotal = InpLote1 + InpLote2 + InpLote3;
       precoMedio = (InpLote1 * entrada1 + InpLote2 * entrada2 + InpLote3 * entrada3) / loteTotal;
       double valor = ValorPorPrecoPorLote();
@@ -736,7 +764,7 @@ int OnCalculate(const int rates_total,
    // Estado operacional: a zona diz onde olhar; o risco manda no tamanho.
    int estadoOperacional = 0;
    int qualidadeEscada = 0;
-   string veredito = "AGUARDANDO ZONA";
+   string veredito = "AGUARDANDO ZONA", curto = "AGUARDANDO ZONA";
    bool precoNoTeto = (idxOferta >= 0 && PrecoDentro(precoAtual, zonas[idxOferta].baixo, zonas[idxOferta].alto));
    bool precoNoChao = (idxDemanda >= 0 && PrecoDentro(precoAtual, zonas[idxDemanda].baixo, zonas[idxDemanda].alto));
    if(idxEscada >= 0)
@@ -744,7 +772,16 @@ int OnCalculate(const int rates_total,
    if(!temEscada)
      {
       estadoOperacional = 4;
-      veredito = "SEM PERMISSAO";
+      if(zonaFraca)
+        {
+         veredito = "ZONA FRACA (" + IntegerToString(zonas[idxEscada].toques) + "t): sem escada";
+         curto = "ZONA FRACA " + IntegerToString(zonas[idxEscada].toques) + "t";
+        }
+      else
+        {
+         veredito = "SEM PERMISSAO";
+         curto = veredito;
+        }
      }
    else
      {
@@ -757,14 +794,31 @@ int OnCalculate(const int rates_total,
         {
          estadoOperacional = 1;
          veredito = "NA ZONA: " + nomeEscada + " (observe rejeicao)";
+         curto = "NA ZONA " + nomeEscada;
         }
       else if(naZonaContra)
+        {
          veredito = "EM " + (escadaVenda ? "CHAO" : "TETO") + " (contra a escada): aguardar";
+         curto = "EM " + (escadaVenda ? "CHAO" : "TETO") + ": aguardar";
+        }
       else if(faltaE1 > 0.0)
+        {
          veredito = "AGUARDAR " + nomeEscada + ": faltam " + DoubleToString(faltaE1, _Digits) +
                     " ate E1 (" + DoubleToString(faltaE1 / atr, 1) + " ATR)";
+         curto = "AGUARDAR " + nomeEscada + " " + DoubleToString(faltaE1, _Digits) +
+                 " (" + DoubleToString(faltaE1 / atr, 1) + " ATR)";
+        }
       else
+        {
          veredito = "PRECO ALEM DE E1: zona pode estar rompendo";
+         curto = "ALEM DE E1";
+        }
+      if(rr1 < InpRRMinimo)
+        {
+         estadoOperacional = 4;
+         veredito = "NAO COMPENSA: R:R da E1 " + DoubleToString(rr1, 2) + " (" + veredito + ")";
+         curto = "NAO COMPENSA R:R " + DoubleToString(rr1, 2);
+        }
      }
    BufEstadoOperacional[barra] = estadoOperacional;
    BufQualidadeZona[barra] = qualidadeEscada;
@@ -815,16 +869,22 @@ int OnCalculate(const int rates_total,
             datetime fimHist = zh.valida ? fim :
                                (zh.rompida ? time[zh.fimIdx] : zh.ultima + PeriodSeconds() * 12);
             string nomeHist = g_prefixo + "HIST_" + IntegerToString(i);
-            DesenharRetangulo(nomeHist, zh.primeira, fimHist, zh.baixo, zh.alto,
-                              zh.oferta ? C'70,30,30' : C'25,60,40');
-            ObjectSetInteger(0, nomeHist, OBJPROP_FILL, !zh.valida); // rompida/velha: faixa esmaecida
-            ObjectSetInteger(0, nomeHist, OBJPROP_STYLE, STYLE_DOT);
-            ObjectSetInteger(0, nomeHist, OBJPROP_WIDTH, 1);
+            if(zh.valida)
+              {
+               DesenharRetangulo(nomeHist, zh.primeira, fimHist, zh.baixo, zh.alto,
+                                 zh.oferta ? C'70,30,30' : C'25,60,40');
+               ObjectSetInteger(0, nomeHist, OBJPROP_FILL, false);
+               ObjectSetInteger(0, nomeHist, OBJPROP_STYLE, STYLE_DOT);
+               ObjectSetInteger(0, nomeHist, OBJPROP_WIDTH, 1);
+              }
+            else // rompida/velha: so uma linha pontilhada no centro (ex-teto / ex-chao)
+               DesenharLinha(nomeHist, zh.primeira, fimHist, (zh.baixo + zh.alto) * 0.5,
+                             zh.oferta ? C'150,70,70' : C'60,140,90', STYLE_DOT);
             // rotulo: sempre nas zonas fortes (ex.: faixa lateral com muitas visitas)
             if(InpTextoHistorico || zh.toques >= InpToquesZonaForte)
               {
-               string rotuloHist = (zh.oferta ? "T " : "C ") + IntegerToString(zh.toques) +
-                                   "t" + (zh.valida ? "" : " x");
+               string rotuloHist = (zh.valida ? "" : "ex-") + (zh.oferta ? "T " : "C ") +
+                                   IntegerToString(zh.toques) + "t";
                DesenharTexto(nomeHist + "_TXT", zh.primeira, zh.alto, rotuloHist,
                              zh.oferta ? clrIndianRed : clrSeaGreen);
               }
@@ -940,7 +1000,7 @@ int OnCalculate(const int rates_total,
       string dirTexto = (direcao > 0 ? "ALTA" : direcao < 0 ? "QUEDA" : "LATERAL");
       color corDir = (direcao > 0 ? clrLimeGreen : direcao < 0 ? clrTomato : clrSilver);
       g_pN = 0;
-      g_pResumo = "Zonas Escada | " + dirTexto + " | " + veredito;
+      g_pResumo = "Zonas Escada | " + dirTexto + " | " + curto;
       g_pCorResumo = (estadoOperacional == 1 ? clrGold : corDir);
       PainelLinha("Dir " + StringSubstr(EnumToString(InpTempoDirecao), 7) + " EMA " +
                   IntegerToString(InpEMARapida) + "/" + IntegerToString(InpEMALenta) + ": " + dirTexto, corDir);
@@ -963,16 +1023,21 @@ int OnCalculate(const int rates_total,
                      "  E2 " + DoubleToString(InpLote2, 2) + "@" + DoubleToString(entrada2, _Digits) +
                      "  E3 " + DoubleToString(InpLote3, 2) + "@" + DoubleToString(entrada3, _Digits));
          PainelLinha("Stop " + DoubleToString(stop, _Digits) + " | Meta " + DoubleToString(meta, _Digits) +
-                     " | PM " + DoubleToString(precoMedio, _Digits));
-         PainelLinha("Risco " + DoubleToString(risco, 2) + " | Ganho " + DoubleToString(ganho, 2));
+                     (metaLimitada ? " (limitada)" : "") + " | PM " + DoubleToString(precoMedio, _Digits));
+         PainelLinha("R:R so E1 " + DoubleToString(rr1, 2) + " | se as 3 abrirem " +
+                     DoubleToString(risco > 0.0 ? ganho / risco : 0.0, 2) +
+                     " | risco " + DoubleToString(risco, 2), rr1 < InpRRMinimo ? clrOrange : clrSilver);
+         if(stopEmZona)
+            PainelLinha("ALERTA: stop dentro de outra zona valida.", clrOrange);
         }
       else
-         PainelLinha("Escada: sem permissao (lateral ou sem zona)");
+         PainelLinha(zonaFraca ? "Escada: zona fraca (" + IntegerToString(zonas[idxEscada].toques) + "t, minimo " +
+                     IntegerToString(InpToquesMinEscada) + ")" : "Escada: sem permissao (lateral ou sem zona)");
       PainelLinha("Risco max: princ. " + DoubleToString(riscoPrincipal, 2) +
                   " | repique " + DoubleToString(riscoRepique, 2));
       if(temEscada && risco > riscoPrincipal)
          PainelLinha("ALERTA: risco acima da trava. Reduza o lote.", clrRed);
-      PainelLinha("T=teto C=chao t=visitas v=velas x=rompida", clrDimGray);
+      PainelLinha("T=teto C=chao t=visitas v=velas ex-=rompida", clrDimGray);
       PainelLinha("Atraso de " + IntegerToString(InpVelasConfirmacao) + " velas. So demo ate validar.", clrDimGray);
       DesenharPainel();
      }

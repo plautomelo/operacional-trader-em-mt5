@@ -36,7 +36,7 @@
 //| ponto a ponto do passado. Nao usar como backtest do indicador.   |
 //+------------------------------------------------------------------+
 #property copyright "Su + Plauto"
-#property version   "3.09"
+#property version   "3.10"
 #property indicator_chart_window
 #property indicator_buffers 12
 #property indicator_plots   1
@@ -83,6 +83,14 @@ input double InpMetadeMinATR       = 0.15;     // Meia-largura minima da zona (x
 input double InpMetadeMaxATR       = 0.25;     // Meia-largura maxima da zona (x ATR)
 input bool   InpMostrarDiaAnterior = true;     // Linhas: max/min/fech/ajuste do dia anterior
 
+input group "Gatilho Renko (opcional - use no grafico do simbolo Renko do RenkoGerador)"
+input bool   InpGatilhoRenko       = false;    // Detectar FC / RC / caixa / martelo nos tijolos
+input double InpEstocCompraMax     = 85.0;     // Estocastico (sinal) acima disso: veta COMPRA nova
+input double InpEstocVendaMin      = 15.0;     // Estocastico (sinal) abaixo disso: veta VENDA nova
+input double InpDistanciaZonaBox   = 2.00;     // Gatilho vale ate X boxes da zona
+input int    InpStopBoxes          = 3;        // Stop de referencia do gatilho (boxes)
+input double InpAlvoRR             = 2.00;     // Alvo de referencia (x o stop)
+
 input group "Historico de zonas"
 input bool   InpMostrarHistorico   = true;     // Mostrar zonas e setas do passado
 input int    InpMaxZonasHistorico  = 12;       // Maximo de zonas historicas por lado
@@ -121,6 +129,7 @@ double BufQualidadeZona[];
 int    g_handleATR = INVALID_HANDLE;
 int    g_handleEMARapida = INVALID_HANDLE;
 int    g_handleEMALenta = INVALID_HANDLE;
+int    g_handleEstoc = INVALID_HANDLE;
 datetime g_ultimaVelaDesenhada = 0;
 datetime g_ultimoAlertaVela = 0;
 string g_prefixo = "ZE_";
@@ -390,10 +399,12 @@ int OnInit()
    g_handleATR = iATR(_Symbol, PERIOD_CURRENT, InpPeriodoATR);
    g_handleEMARapida = iMA(_Symbol, InpTempoDirecao, InpEMARapida, 0, MODE_EMA, PRICE_CLOSE);
    g_handleEMALenta = iMA(_Symbol, InpTempoDirecao, InpEMALenta, 0, MODE_EMA, PRICE_CLOSE);
+   if(InpGatilhoRenko)
+      g_handleEstoc = iStochastic(_Symbol, PERIOD_CURRENT, 14, 3, 3, MODE_SMA, STO_LOWHIGH);
    if(g_handleATR == INVALID_HANDLE || g_handleEMARapida == INVALID_HANDLE ||
-      g_handleEMALenta == INVALID_HANDLE)
+      g_handleEMALenta == INVALID_HANDLE || (InpGatilhoRenko && g_handleEstoc == INVALID_HANDLE))
      {
-      Print("ZonasEscadaV3: nao consegui criar ATR/EMA. Codigo ", GetLastError());
+      Print("ZonasEscadaV3: nao consegui criar ATR/EMA/Estocastico. Codigo ", GetLastError());
       return INIT_FAILED;
      }
    return INIT_SUCCEEDED;
@@ -415,6 +426,8 @@ void OnDeinit(const int reason)
       IndicatorRelease(g_handleEMARapida);
    if(g_handleEMALenta != INVALID_HANDLE)
       IndicatorRelease(g_handleEMALenta);
+   if(g_handleEstoc != INVALID_HANDLE)
+      IndicatorRelease(g_handleEstoc);
   }
 
 //+------------------------------------------------------------------+
@@ -468,6 +481,79 @@ void AdicionarSwing(Zona &zonas[], bool oferta, double baixo, double alto,
   }
 
 //+------------------------------------------------------------------+
+
+//+------------------------------------------------------------------+
+//| Gatilhos Renko. MESMAS regras do backtest_renko.py (pacote Muse),|
+//| aplicadas aos tijolos ja fechados (cada barra do grafico Renko). |
+//|  martelo: 1o tijolo contra uma corrida de 3+;                    |
+//|  RC: 3o tijolo de retomada, apos pullback de 1-2 e corrida de 3+;|
+//|  FC: 1o tijolo de reversao apos retomada de 1-2 que falhou em    |
+//|      superar o extremo da corrida anterior;                      |
+//|  caixa: 20 tijolos com 4+ reversoes e faixa <= 6 boxes, tijolo   |
+//|      que fecha fora da faixa.                                    |
+//| APROXIMACOES: nao sao as definicoes visuais dos videos.          |
+//| Retorna o nome do gatilho ("" = nenhum) e o lado (+1/-1).        |
+//+------------------------------------------------------------------+
+string DetectarGatilhoRenko(const double &open[], const double &close[], int n,
+                            double &box, int &lado)
+  {
+   lado = 0;
+   box = 0.0;
+   if(n < 30)
+      return "";
+   box = MathAbs(close[n] - open[n]);
+   if(box <= 0.0)
+      return "";
+   int len[4], dirs[4], ns = 0;
+   double ext[4];
+   for(int i = n; i >= MathMax(0, n - 80); i--)
+     {
+      int di = (close[i] > open[i] ? 1 : -1);
+      if(ns == 0 || di != dirs[ns - 1])
+        {
+         if(ns == 4)
+            break;
+         dirs[ns] = di;
+         len[ns] = 0;
+         ext[ns] = close[i];
+         ns++;
+        }
+      len[ns - 1]++;
+      ext[ns - 1] = (di > 0 ? MathMax(ext[ns - 1], close[i]) : MathMin(ext[ns - 1], close[i]));
+     }
+   int dr = dirs[0];
+   string lt = (dr > 0 ? " COMPRA" : " VENDA");
+   // FC
+   if(len[0] == 1 && ns >= 4 && len[1] >= 1 && len[1] <= 2 && len[2] >= 1 && len[2] <= 2 && len[3] >= 3)
+     {
+      bool falhou = (dirs[3] > 0 ? ext[1] <= ext[3] : ext[1] >= ext[3]);
+      if(falhou)
+        { lado = dr; return "FC" + lt; }
+     }
+   // RC
+   if(len[0] == 3 && ns >= 3 && len[1] >= 1 && len[1] <= 2 && len[2] >= 3)
+     { lado = dr; return "RC" + lt; }
+   // caixa
+   if(n >= 20)
+     {
+      double mx = -DBL_MAX, mn = DBL_MAX;
+      int rev = 0;
+      for(int k = n - 20; k < n; k++)
+        {
+         mx = MathMax(mx, close[k]);
+         mn = MathMin(mn, close[k]);
+         if(k > n - 20 && ((close[k] > open[k]) != (close[k - 1] > open[k - 1])))
+            rev++;
+        }
+      if(rev >= 4 && mx - mn <= 6.0 * box &&
+         ((dr > 0 && close[n] > mx) || (dr < 0 && close[n] < mn)))
+        { lado = dr; return "CAIXA" + lt; }
+     }
+   // martelo (fraco sozinho)
+   if(len[0] == 1 && ns >= 2 && len[1] >= 3)
+     { lado = dr; return "MARTELO" + lt; }
+   return "";
+  }
 
 //+------------------------------------------------------------------+
 //| Qualidade simples da zona: toques e idade                        |
@@ -820,6 +906,46 @@ int OnCalculate(const int rates_total,
    BufEstadoOperacional[barra] = estadoOperacional;
    BufQualidadeZona[barra] = qualidadeEscada;
 
+   // Gatilho Renko (opcional): regiao + gatilho fechado + veto de estocastico.
+   string gatNome = "", gatStatus = "";
+   int gatLado = 0;
+   double gatBox = 0.0, gatStop = 0.0, gatAlvo = 0.0, gatRef = 0.0;
+   bool gatCandidata = false;
+   bool graficoRenko = (bool)SymbolInfoInteger(_Symbol, SYMBOL_CUSTOM);
+   int nTij = (graficoRenko ? rates_total - 1 : rates_total - 2); // grafico Renko: toda barra ja e tijolo fechado
+   if(InpGatilhoRenko)
+     {
+      gatNome = DetectarGatilhoRenko(open, close, nTij, gatBox, gatLado);
+      if(gatNome != "")
+        {
+         double ev[];
+         double estoc = EMPTY_VALUE;
+         if(CopyBuffer(g_handleEstoc, 1, graficoRenko ? 0 : 1, 1, ev) >= 1)
+            estoc = ev[0];
+         bool veto = (estoc != EMPTY_VALUE &&
+                      ((gatLado > 0 && estoc >= InpEstocCompraMax) || (gatLado < 0 && estoc <= InpEstocVendaMin)));
+         double distMax = InpDistanciaZonaBox * gatBox;
+         bool perto = false;
+         if(gatLado > 0 && idxDemanda >= 0)
+            perto = MathAbs(precoAtual - zonas[idxDemanda].alto) <= distMax + Largura(zonas[idxDemanda]);
+         if(gatLado < 0 && idxOferta >= 0)
+            perto = MathAbs(precoAtual - zonas[idxOferta].baixo) <= distMax + Largura(zonas[idxOferta]);
+         gatRef = close[nTij];
+         gatStop = gatRef - gatLado * InpStopBoxes * gatBox;
+         gatAlvo = gatRef + gatLado * InpStopBoxes * gatBox * InpAlvoRR;
+         if(veto)
+            gatStatus = "BLOQUEADO (estocastico " + DoubleToString(estoc, 0) + ")";
+         else if(!perto)
+            gatStatus = "LONGE DA ZONA";
+         else
+           {
+            gatStatus = "CANDIDATA";
+            gatCandidata = true;
+            curto = gatNome + " CANDIDATA";
+           }
+        }
+     }
+
    if(velaNova)
      {
       g_ultimaVelaDesenhada = time[rates_total - 1];
@@ -959,6 +1085,16 @@ int OnCalculate(const int rates_total,
          DesenharTexto(g_prefixo + "META_TXT", tr, meta,
                        "META @" + DoubleToString(meta, _Digits), InpCorMeta);
         }
+      if(gatCandidata)
+        {
+         string nomeSeta = g_prefixo + "GAT";
+         ObjectCreate(0, nomeSeta, gatLado > 0 ? OBJ_ARROW_BUY : OBJ_ARROW_SELL, 0, time[nTij],
+                      gatLado > 0 ? low[nTij] : high[nTij]);
+         ObjectSetInteger(0, nomeSeta, OBJPROP_COLOR, gatLado > 0 ? clrLimeGreen : clrTomato);
+         ObjectSetInteger(0, nomeSeta, OBJPROP_WIDTH, 2);
+         ObjectSetInteger(0, nomeSeta, OBJPROP_SELECTABLE, false);
+         ObjectSetInteger(0, nomeSeta, OBJPROP_HIDDEN, true);
+        }
       if(InpMostrarDiaAnterior)
         {
          datetime inicioDia = iTime(_Symbol, PERIOD_D1, 0);
@@ -1018,6 +1154,21 @@ int OnCalculate(const int rates_total,
          PainelLinha("  perto (fraca): Chao " + DoubleToString(zonas[idxDemandaAny].baixo, _Digits) + "-" +
                      DoubleToString(zonas[idxDemandaAny].alto, _Digits) + " (" +
                      IntegerToString(zonas[idxDemandaAny].toques) + "t)", clrDimGray);
+      if(InpGatilhoRenko)
+        {
+         if(!graficoRenko)
+            PainelLinha("ATENCAO: grafico nao e Renko (simbolo do RenkoGerador).", clrOrange);
+         if(gatNome != "")
+           {
+            PainelLinha("Gatilho: " + gatNome + " | " + gatStatus,
+                        gatCandidata ? clrGold : clrSilver);
+            PainelLinha("  ref " + DoubleToString(gatRef, _Digits) + " | stop " + DoubleToString(gatStop, _Digits) +
+                        " | alvo " + DoubleToString(gatAlvo, _Digits) + " (box " + DoubleToString(gatBox, _Digits) + ")");
+           }
+         else
+            PainelLinha("Gatilho Renko: nenhum no ultimo tijolo", clrDimGray);
+         PainelLinha("Backtest do pacote: box 1-2 reprovou; box 5 sem prova.", clrDimGray);
+        }
       double saldoConta = AccountInfoDouble(ACCOUNT_EQUITY);
       if(saldoConta <= 0.0)
          saldoConta = AccountInfoDouble(ACCOUNT_BALANCE);

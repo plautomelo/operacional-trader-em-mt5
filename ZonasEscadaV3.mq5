@@ -36,7 +36,7 @@
 //| ponto a ponto do passado. Nao usar como backtest do indicador.   |
 //+------------------------------------------------------------------+
 #property copyright "Su + Plauto"
-#property version   "3.08"
+#property version   "3.09"
 #property indicator_chart_window
 #property indicator_buffers 12
 #property indicator_plots   1
@@ -614,29 +614,26 @@ int OnCalculate(const int rates_total,
      }
 
    // Zona de oferta mais proxima acima (ou contendo) o preco; demanda abaixo.
-   int idxOferta = -1, idxDemanda = -1;
-   double distOferta = DBL_MAX, distDemanda = DBL_MAX;
+   // idxOferta/idxDemanda = mais proxima COM visitas suficientes (base da escada);
+   // idxOfertaAny/idxDemandaAny = mais proxima de qualquer forca (so informativa).
+   int idxOferta = -1, idxDemanda = -1, idxOfertaAny = -1, idxDemandaAny = -1;
+   double distOferta = DBL_MAX, distDemanda = DBL_MAX, distOfertaAny = DBL_MAX, distDemandaAny = DBL_MAX;
    for(int i = 0; i < ArraySize(zonas); i++)
      {
       if(!zonas[i].valida)
          continue;
+      bool forte = (zonas[i].toques >= InpToquesMinEscada);
       if(zonas[i].oferta && zonas[i].alto >= precoAtual)
         {
          double d = MathMax(0.0, zonas[i].baixo - precoAtual);
-         if(d < distOferta)
-           {
-            distOferta = d;
-            idxOferta = i;
-           }
+         if(d < distOfertaAny) { distOfertaAny = d; idxOfertaAny = i; }
+         if(forte && d < distOferta) { distOferta = d; idxOferta = i; }
         }
       if(!zonas[i].oferta && zonas[i].baixo <= precoAtual)
         {
          double d = MathMax(0.0, precoAtual - zonas[i].alto);
-         if(d < distDemanda)
-           {
-            distDemanda = d;
-            idxDemanda = i;
-           }
+         if(d < distDemandaAny) { distDemandaAny = d; idxDemandaAny = i; }
+         if(forte && d < distDemanda) { distDemanda = d; idxDemanda = i; }
         }
      }
 
@@ -934,7 +931,9 @@ int OnCalculate(const int rates_total,
                             " | " + IntegerToString(z.toques) + "t | " +
                             IntegerToString(idade) + "v";
             // rotulo no meio do grafico (45 velas atras): nao colide com os rotulos da escada
-            DesenharTexto(base + "_TXT", time[MathMax(0, rates_total - 45)], z.alto, rotulo, corZona);
+            // escalonado por lado/ordem para zonas proximas em preco nao empilharem texto
+            int voltaVelas = 45 + 35 * desenhadas + (oferta ? 0 : 17);
+            DesenharTexto(base + "_TXT", time[MathMax(0, rates_total - voltaVelas)], z.alto, rotulo, corZona);
             desenhadas++;
            }
         }
@@ -1011,6 +1010,14 @@ int OnCalculate(const int rates_total,
       PainelLinha(idxDemanda >= 0 ? "Chao  " + DoubleToString(zonas[idxDemanda].baixo, _Digits) + "-" +
                   DoubleToString(zonas[idxDemanda].alto, _Digits) + " (" + IntegerToString(zonas[idxDemanda].toques) + "t)"
                   : "Chao: nenhum valido", InpCorDemanda);
+      if(idxOfertaAny >= 0 && idxOfertaAny != idxOferta)
+         PainelLinha("  perto (fraca): Teto " + DoubleToString(zonas[idxOfertaAny].baixo, _Digits) + "-" +
+                     DoubleToString(zonas[idxOfertaAny].alto, _Digits) + " (" +
+                     IntegerToString(zonas[idxOfertaAny].toques) + "t)", clrDimGray);
+      if(idxDemandaAny >= 0 && idxDemandaAny != idxDemanda)
+         PainelLinha("  perto (fraca): Chao " + DoubleToString(zonas[idxDemandaAny].baixo, _Digits) + "-" +
+                     DoubleToString(zonas[idxDemandaAny].alto, _Digits) + " (" +
+                     IntegerToString(zonas[idxDemandaAny].toques) + "t)", clrDimGray);
       double saldoConta = AccountInfoDouble(ACCOUNT_EQUITY);
       if(saldoConta <= 0.0)
          saldoConta = AccountInfoDouble(ACCOUNT_BALANCE);

@@ -20,12 +20,13 @@
 //| criado (ex.: XAUUSD.RENKO5) em M1.                               |
 //+------------------------------------------------------------------+
 #property copyright "Plauto"
-#property version   "1.10"
+#property version   "1.20"
 #property strict
 
 input double InpBoxRenko       = 5.00;       // Tamanho do box em preco
 input int    InpHistoricoM1    = 20000;      // Barras M1 para reconstruir o historico
 input string InpSufixoSimbolo  = ".RENKO5";  // Sufixo do simbolo customizado
+input bool   InpAbrirGrafico   = true;       // Abrir/pintar o grafico Renko (M1) automaticamente
 
 string   g_simbolo = "";
 double   g_ancora = 0.0;      // fechamento do ultimo tijolo
@@ -186,6 +187,41 @@ void AtualizarAoVivo()
   }
 
 //+------------------------------------------------------------------+
+// Pinta o grafico Renko: alta verde, queda vermelha, sem grade/volume.
+// Todos os graficos abertos do simbolo Renko sao pintados; se nao houver
+// nenhum, abre um em M1 (Renko em outro timeframe junta tijolos e distorce).
+//+------------------------------------------------------------------+
+void PintarGraficos()
+  {
+   bool achou = false;
+   for(long id = ChartFirst(); id >= 0; id = ChartNext(id))
+     {
+      if(ChartSymbol(id) != g_simbolo)
+         continue;
+      achou = true;
+      ChartSetInteger(id, CHART_MODE, CHART_CANDLES);
+      ChartSetInteger(id, CHART_COLOR_BACKGROUND, clrBlack);
+      ChartSetInteger(id, CHART_COLOR_FOREGROUND, clrSilver);
+      ChartSetInteger(id, CHART_COLOR_CANDLE_BULL, clrLime);
+      ChartSetInteger(id, CHART_COLOR_CANDLE_BEAR, clrRed);
+      ChartSetInteger(id, CHART_COLOR_CHART_UP, clrLime);
+      ChartSetInteger(id, CHART_COLOR_CHART_DOWN, clrRed);
+      ChartSetInteger(id, CHART_COLOR_CHART_LINE, clrLime);
+      ChartSetInteger(id, CHART_SHOW_GRID, false);
+      ChartSetInteger(id, CHART_SHOW_VOLUMES, CHART_VOLUME_HIDE);
+      if(ChartPeriod(id) != PERIOD_M1)
+         Print("RenkoGerador: o grafico Renko deve ficar em M1 (esta em ", EnumToString(ChartPeriod(id)), ").");
+      ChartRedraw(id);
+     }
+   if(!achou)
+     {
+      long novo = ChartOpen(g_simbolo, PERIOD_M1);
+      if(novo > 0)
+         PintarGraficos(); // agora existe: pinta
+     }
+  }
+
+//+------------------------------------------------------------------+
 int OnInit()
   {
    if(InpBoxRenko <= 0.0)
@@ -194,6 +230,8 @@ int OnInit()
       return INIT_FAILED;
    if(ReconstruirHistorico() < 10)
       return INIT_FAILED;
+   if(InpAbrirGrafico)
+      PintarGraficos();
    EventSetTimer(5);
    return INIT_SUCCEEDED;
   }

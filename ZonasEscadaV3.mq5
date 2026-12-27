@@ -36,7 +36,7 @@
 //| ponto a ponto do passado. Nao usar como backtest do indicador.   |
 //+------------------------------------------------------------------+
 #property copyright "Su + Plauto"
-#property version   "3.04"
+#property version   "3.05"
 #property indicator_chart_window
 #property indicator_buffers 12
 #property indicator_plots   1
@@ -77,6 +77,7 @@ input double InpMetaLarguras       = 1.50;     // Meta: larguras a partir da ent
 input group "Historico de zonas"
 input bool   InpMostrarHistorico   = true;     // Mostrar zonas e setas do passado
 input int    InpMaxZonasHistorico  = 12;       // Maximo de zonas historicas por lado
+input int    InpMaxZonasRompidas   = 3;        // Faixas rompidas esmaecidas por lado (so as fortes)
 input bool   InpTextoHistorico     = false;    // Escrever rotulo nas zonas do passado
 
 input group "Conhecimento do robo"
@@ -173,7 +174,7 @@ void DesenharRetangulo(const string nome, datetime t1, datetime t2,
 
 //+------------------------------------------------------------------+
 void DesenharLinha(const string nome, datetime t1, datetime t2,
-                   double preco, color cor, ENUM_LINE_STYLE estilo)
+                   double preco, color cor, ENUM_LINE_STYLE estilo, int largura = 1)
   {
    if(ObjectFind(0, nome) < 0)
       ObjectCreate(0, nome, OBJ_TREND, 0, t1, preco, t2, preco);
@@ -183,7 +184,8 @@ void DesenharLinha(const string nome, datetime t1, datetime t2,
    ObjectSetDouble(0, nome, OBJPROP_PRICE, 1, preco);
    ObjectSetInteger(0, nome, OBJPROP_COLOR, cor);
    ObjectSetInteger(0, nome, OBJPROP_STYLE, estilo);
-   ObjectSetInteger(0, nome, OBJPROP_WIDTH, 1);
+   ObjectSetInteger(0, nome, OBJPROP_WIDTH, largura);
+   ObjectSetInteger(0, nome, OBJPROP_BACK, false); // por cima das faixas
    ObjectSetInteger(0, nome, OBJPROP_RAY_RIGHT, false);
    ObjectSetInteger(0, nome, OBJPROP_SELECTABLE, false);
    ObjectSetInteger(0, nome, OBJPROP_HIDDEN, true);
@@ -236,7 +238,7 @@ void DesenharPainel()
   {
    if(!InpMostrarPainel)
       return;
-   const int larg = 370, alt = 14, topo = 26;
+   const int larg = 450, alt = 14, topo = 26;
    int n = (g_painelMin ? 0 : g_pN);
    string bg = g_painelPre + "BG", btn = g_painelPre + "BTN", res = g_painelPre + "RES";
 
@@ -687,15 +689,30 @@ int OnCalculate(const int rates_total,
    bool precoNoChao = (idxDemanda >= 0 && PrecoDentro(precoAtual, zonas[idxDemanda].baixo, zonas[idxDemanda].alto));
    if(idxEscada >= 0)
       qualidadeEscada = QualidadeZona(zonas[idxEscada], ultimaFechada);
-   if(precoNoTeto || precoNoChao)
-     {
-      estadoOperacional = 1;
-      veredito = "DENTRO DA ZONA";
-     }
-   if(!temEscada && estadoOperacional == 0)
+   if(!temEscada)
      {
       estadoOperacional = 4;
       veredito = "SEM PERMISSAO";
+     }
+   else
+     {
+      // Distancia do preco ate E1 (positiva = ainda falta andar ate a entrada).
+      double faltaE1 = escadaVenda ? entrada1 - precoAtual : precoAtual - entrada1;
+      bool naZonaEscada = escadaVenda ? precoNoTeto : precoNoChao;
+      bool naZonaContra = escadaVenda ? precoNoChao : precoNoTeto;
+      string nomeEscada = escadaVenda ? "VENDA" : "COMPRA";
+      if(naZonaEscada)
+        {
+         estadoOperacional = 1;
+         veredito = "NA ZONA: " + nomeEscada + " (observe rejeicao)";
+        }
+      else if(naZonaContra)
+         veredito = "EM " + (escadaVenda ? "CHAO" : "TETO") + " (contra a escada): aguardar";
+      else if(faltaE1 > 0.0)
+         veredito = "AGUARDAR " + nomeEscada + ": faltam " + DoubleToString(faltaE1, _Digits) +
+                    " ate E1 (" + DoubleToString(faltaE1 / atr, 1) + " ATR)";
+      else
+         veredito = "PRECO ALEM DE E1: zona pode estar rompendo";
      }
    BufEstadoOperacional[barra] = estadoOperacional;
    BufQualidadeZona[barra] = qualidadeEscada;
@@ -708,13 +725,41 @@ int OnCalculate(const int rates_total,
 
       if(InpMostrarHistorico)
         {
-         int histOferta = 0, histDemanda = 0;
+         int histOferta = 0, histDemanda = 0, rompOferta = 0, rompDemanda = 0;
+         double rompBaixo[], rompAlto[];
+         ArrayResize(rompBaixo, 0);
+         ArrayResize(rompAlto, 0);
          for(int i = ArraySize(zonas) - 1; i >= 0; i--)
            {
             Zona zh = zonas[i];
-            if(zh.oferta && histOferta >= InpMaxZonasHistorico) continue;
-            if(!zh.oferta && histDemanda >= InpMaxZonasHistorico) continue;
-            if(zh.oferta) histOferta++; else histDemanda++;
+            if(!zh.valida)
+              {
+               // Faixa rompida so entra se for forte, se sobrar vaga e se nao
+               // cobrir zona valida nem outra faixa ja desenhada (evita a "parede").
+               if(zh.toques < InpToquesZonaForte) continue;
+               if(zh.oferta && rompOferta >= InpMaxZonasRompidas) continue;
+               if(!zh.oferta && rompDemanda >= InpMaxZonasRompidas) continue;
+               bool cobre = false;
+               for(int j = 0; j < ArraySize(zonas) && !cobre; j++)
+                  if(zonas[j].valida && zonas[j].baixo <= zh.alto && zonas[j].alto >= zh.baixo)
+                     cobre = true;
+               for(int j = 0; j < ArraySize(rompBaixo) && !cobre; j++)
+                  if(rompBaixo[j] <= zh.alto && rompAlto[j] >= zh.baixo)
+                     cobre = true;
+               if(cobre) continue;
+               int m = ArraySize(rompBaixo);
+               ArrayResize(rompBaixo, m + 1);
+               ArrayResize(rompAlto, m + 1);
+               rompBaixo[m] = zh.baixo;
+               rompAlto[m] = zh.alto;
+               if(zh.oferta) rompOferta++; else rompDemanda++;
+              }
+            else
+              {
+               if(zh.oferta && histOferta >= InpMaxZonasHistorico) continue;
+               if(!zh.oferta && histDemanda >= InpMaxZonasHistorico) continue;
+               if(zh.oferta) histOferta++; else histDemanda++;
+              }
             datetime fimHist = zh.valida ? fim :
                                (zh.rompida ? time[zh.fimIdx] : zh.ultima + PeriodSeconds() * 12);
             string nomeHist = g_prefixo + "HIST_" + IntegerToString(i);
@@ -781,21 +826,23 @@ int OnCalculate(const int rates_total,
       if(temEscada)
         {
          datetime ini = time[MathMax(0, rates_total - 30)];
-         DesenharLinha(g_prefixo + "E1", ini, fim, entrada1, InpCorEntrada, STYLE_SOLID);
+         // linhas por cima das faixas; rotulos na borda direita, onde o olho ja esta
+         DesenharLinha(g_prefixo + "E1", ini, fim, entrada1, InpCorEntrada, STYLE_SOLID, 2);
          DesenharLinha(g_prefixo + "E2", ini, fim, entrada2, InpCorEntrada, STYLE_DASH);
          DesenharLinha(g_prefixo + "E3", ini, fim, entrada3, InpCorEntrada, STYLE_DOT);
-         DesenharLinha(g_prefixo + "STOP", ini, fim, stop, InpCorStop, STYLE_SOLID);
-         DesenharLinha(g_prefixo + "META", ini, fim, meta, InpCorMeta, STYLE_SOLID);
-         DesenharTexto(g_prefixo + "E1_TXT", ini, entrada1,
-                       "E1 " + DoubleToString(InpLote1, 2) + " " + DoubleToString(entrada1, _Digits), InpCorEntrada);
-         DesenharTexto(g_prefixo + "E2_TXT", ini, entrada2,
-                       "E2 " + DoubleToString(InpLote2, 2) + " " + DoubleToString(entrada2, _Digits), InpCorEntrada);
-         DesenharTexto(g_prefixo + "E3_TXT", ini, entrada3,
-                       "E3 " + DoubleToString(InpLote3, 2) + " " + DoubleToString(entrada3, _Digits), InpCorEntrada);
-         DesenharTexto(g_prefixo + "STOP_TXT", ini, stop,
-                       "STOP " + DoubleToString(stop, _Digits), InpCorStop);
-         DesenharTexto(g_prefixo + "META_TXT", ini, meta,
-                       "META " + DoubleToString(meta, _Digits), InpCorMeta);
+         DesenharLinha(g_prefixo + "STOP", ini, fim, stop, InpCorStop, STYLE_SOLID, 2);
+         DesenharLinha(g_prefixo + "META", ini, fim, meta, InpCorMeta, STYLE_SOLID, 2);
+         datetime tr = time[rates_total - 1] + PeriodSeconds() * 3;
+         DesenharTexto(g_prefixo + "E1_TXT", tr, entrada1,
+                       "E1 " + DoubleToString(InpLote1, 2) + " @" + DoubleToString(entrada1, _Digits), InpCorEntrada);
+         DesenharTexto(g_prefixo + "E2_TXT", tr, entrada2,
+                       "E2 " + DoubleToString(InpLote2, 2) + " @" + DoubleToString(entrada2, _Digits), InpCorEntrada);
+         DesenharTexto(g_prefixo + "E3_TXT", tr, entrada3,
+                       "E3 " + DoubleToString(InpLote3, 2) + " @" + DoubleToString(entrada3, _Digits), InpCorEntrada);
+         DesenharTexto(g_prefixo + "STOP_TXT", tr, stop,
+                       "STOP @" + DoubleToString(stop, _Digits), InpCorStop);
+         DesenharTexto(g_prefixo + "META_TXT", tr, meta,
+                       "META @" + DoubleToString(meta, _Digits), InpCorMeta);
         }
       ChartRedraw(0);
      }

@@ -36,7 +36,7 @@
 //| ponto a ponto do passado. Nao usar como backtest do indicador.   |
 //+------------------------------------------------------------------+
 #property copyright "Su + Plauto"
-#property version   "3.02"
+#property version   "3.03"
 #property indicator_chart_window
 #property indicator_buffers 12
 #property indicator_plots   1
@@ -77,6 +77,7 @@ input double InpMetaLarguras       = 1.50;     // Meta: larguras a partir da ent
 input group "Historico de zonas"
 input bool   InpMostrarHistorico   = true;     // Mostrar zonas e setas do passado
 input int    InpMaxZonasHistorico  = 12;       // Maximo de zonas historicas por lado
+input bool   InpTextoHistorico     = false;    // Escrever rotulo nas zonas do passado
 
 input group "Conhecimento do robo"
 input double InpRiscoPrincipalPct = 0.50;    // Risco escada principal (% da conta)
@@ -85,7 +86,9 @@ input int    InpToquesZonaForte   = 3;       // Toques para zona forte
 input int    InpIdadeZonaFraca    = 200;     // Idade em velas para zona fraca
 
 input group "Tela e alertas"
-input bool   InpMostrarPainel      = true;     // Mostrar painel em portugues
+input bool   InpMostrarPainel      = true;     // Mostrar painel (botao -/+ minimiza)
+input int    InpPainelX            = 8;        // Painel: distancia da esquerda (px)
+input int    InpPainelY            = 90;       // Painel: distancia do topo (px)
 input bool   InpAlertas            = false;    // Alertar ao entrar na zona (desligado)
 input color  InpCorOferta          = clrIndianRed;   // Cor da zona de oferta (teto)
 input color  InpCorDemanda         = clrSeaGreen;    // Cor da zona de demanda (chao)
@@ -111,6 +114,13 @@ int    g_handleEMALenta = INVALID_HANDLE;
 datetime g_ultimaVelaDesenhada = 0;
 datetime g_ultimoAlertaVela = 0;
 string g_prefixo = "ZE_";
+string g_painelPre = "ZEP_";   // prefixo proprio: o painel nao some a cada vela nova
+bool   g_painelMin = false;
+string g_pResumo = "";
+color  g_pCorResumo = clrWhite;
+string g_pLinhas[16];
+color  g_pCores[16];
+int    g_pN = 0;
 
 struct Zona
   {
@@ -194,6 +204,97 @@ void DesenharTexto(const string nome, datetime t, double preco,
   }
 
 //+------------------------------------------------------------------+
+void PainelObj(const string nome, ENUM_OBJECT tipo)
+  {
+   if(ObjectFind(0, nome) >= 0)
+      return;
+   ObjectCreate(0, nome, tipo, 0, 0, 0);
+   ObjectSetInteger(0, nome, OBJPROP_CORNER, CORNER_LEFT_UPPER);
+   if(tipo == OBJ_LABEL)
+      ObjectSetInteger(0, nome, OBJPROP_ANCHOR, ANCHOR_LEFT_UPPER);
+   ObjectSetInteger(0, nome, OBJPROP_SELECTABLE, false);
+   ObjectSetInteger(0, nome, OBJPROP_HIDDEN, true);
+  }
+
+void PainelLinha(const string texto, color cor = clrSilver)
+  {
+   if(g_pN >= 16)
+      return;
+   g_pLinhas[g_pN] = texto;
+   g_pCores[g_pN] = cor;
+   g_pN++;
+  }
+
+//+------------------------------------------------------------------+
+//| Painel com fundo. Linha de resumo sempre visivel; botao -/+      |
+//| esconde ou mostra o corpo.                                       |
+//+------------------------------------------------------------------+
+void DesenharPainel()
+  {
+   if(!InpMostrarPainel)
+      return;
+   const int larg = 370, alt = 14, topo = 26;
+   int n = (g_painelMin ? 0 : g_pN);
+   string bg = g_painelPre + "BG", btn = g_painelPre + "BTN", res = g_painelPre + "RES";
+
+   PainelObj(bg, OBJ_RECTANGLE_LABEL);
+   ObjectSetInteger(0, bg, OBJPROP_XDISTANCE, InpPainelX);
+   ObjectSetInteger(0, bg, OBJPROP_YDISTANCE, InpPainelY);
+   ObjectSetInteger(0, bg, OBJPROP_XSIZE, larg);
+   ObjectSetInteger(0, bg, OBJPROP_YSIZE, topo + n * alt + (n > 0 ? 6 : 0));
+   ObjectSetInteger(0, bg, OBJPROP_BGCOLOR, C'18,22,30');
+   ObjectSetInteger(0, bg, OBJPROP_BORDER_TYPE, BORDER_FLAT);
+   ObjectSetInteger(0, bg, OBJPROP_COLOR, C'70,80,95');
+
+   PainelObj(res, OBJ_LABEL);
+   ObjectSetInteger(0, res, OBJPROP_XDISTANCE, InpPainelX + 8);
+   ObjectSetInteger(0, res, OBJPROP_YDISTANCE, InpPainelY + 7);
+   ObjectSetString(0, res, OBJPROP_TEXT, g_pResumo);
+   ObjectSetInteger(0, res, OBJPROP_COLOR, g_pCorResumo);
+   ObjectSetInteger(0, res, OBJPROP_FONTSIZE, 9);
+   ObjectSetString(0, res, OBJPROP_FONT, "Arial Bold");
+
+   PainelObj(btn, OBJ_BUTTON);
+   ObjectSetInteger(0, btn, OBJPROP_XDISTANCE, InpPainelX + larg - 26);
+   ObjectSetInteger(0, btn, OBJPROP_YDISTANCE, InpPainelY + 4);
+   ObjectSetInteger(0, btn, OBJPROP_XSIZE, 20);
+   ObjectSetInteger(0, btn, OBJPROP_YSIZE, 18);
+   ObjectSetString(0, btn, OBJPROP_TEXT, g_painelMin ? "+" : "-");
+   ObjectSetInteger(0, btn, OBJPROP_FONTSIZE, 10);
+   ObjectSetInteger(0, btn, OBJPROP_COLOR, clrWhite);
+   ObjectSetInteger(0, btn, OBJPROP_BGCOLOR, C'45,55,70');
+   ObjectSetInteger(0, btn, OBJPROP_BORDER_COLOR, C'90,100,115');
+   ObjectSetInteger(0, btn, OBJPROP_STATE, false);
+
+   for(int i = 0; i < 16; i++)
+     {
+      string nome = g_painelPre + "L" + IntegerToString(i);
+      if(i >= n)
+        {
+         ObjectDelete(0, nome);
+         continue;
+        }
+      PainelObj(nome, OBJ_LABEL);
+      ObjectSetInteger(0, nome, OBJPROP_XDISTANCE, InpPainelX + 8);
+      ObjectSetInteger(0, nome, OBJPROP_YDISTANCE, InpPainelY + topo + i * alt);
+      ObjectSetString(0, nome, OBJPROP_TEXT, g_pLinhas[i]);
+      ObjectSetInteger(0, nome, OBJPROP_COLOR, g_pCores[i]);
+      ObjectSetInteger(0, nome, OBJPROP_FONTSIZE, 8);
+      ObjectSetString(0, nome, OBJPROP_FONT, "Arial");
+     }
+  }
+
+void OnChartEvent(const int id, const long &lparam, const double &dparam, const string &sparam)
+  {
+   if(id == CHARTEVENT_OBJECT_CLICK && sparam == g_painelPre + "BTN")
+     {
+      g_painelMin = !g_painelMin;
+      DesenharPainel();
+      ChartRedraw(0);
+     }
+  }
+
+//+------------------------------------------------------------------+
 //| Valor em moeda da conta por 1,00 de movimento de preco, 1 lote   |
 //+------------------------------------------------------------------+
 double ValorPorPrecoPorLote()
@@ -274,7 +375,12 @@ int OnInit()
 void OnDeinit(const int reason)
   {
    ApagarDesenhos();
-   Comment("");
+   for(int i = ObjectsTotal(0) - 1; i >= 0; i--)
+     {
+      string nome = ObjectName(0, i);
+      if(StringFind(nome, g_painelPre) == 0)
+         ObjectDelete(0, nome);
+     }
    if(g_handleATR != INVALID_HANDLE)
       IndicatorRelease(g_handleATR);
    if(g_handleEMARapida != INVALID_HANDLE)
@@ -562,12 +668,12 @@ int OnCalculate(const int rates_total,
    if(precoNoTeto || precoNoChao)
      {
       estadoOperacional = 1;
-      veredito = "DENTRO DA ZONA - confirme no seu grafico antes de agir";
+      veredito = "DENTRO DA ZONA";
      }
    if(!temEscada && estadoOperacional == 0)
      {
       estadoOperacional = 4;
-      veredito = "SEM PERMISSAO AUTOMATICA - direcao lateral ou sem zona";
+      veredito = "SEM PERMISSAO";
      }
    BufEstadoOperacional[barra] = estadoOperacional;
    BufQualidadeZona[barra] = qualidadeEscada;
@@ -594,11 +700,13 @@ int OnCalculate(const int rates_total,
             ObjectSetInteger(0, nomeHist, OBJPROP_FILL, false);
             ObjectSetInteger(0, nomeHist, OBJPROP_STYLE, STYLE_DOT);
             ObjectSetInteger(0, nomeHist, OBJPROP_WIDTH, 1);
-            string rotuloHist = (zh.oferta ? "hist teto " : "hist chao ") +
-                                IntegerToString(zh.toques) + " toque(s)" +
-                                (zh.valida ? " valida" : " rompida/velha");
-            DesenharTexto(nomeHist + "_TXT", zh.primeira, zh.alto, rotuloHist,
-                          zh.oferta ? clrIndianRed : clrSeaGreen);
+            if(InpTextoHistorico)
+              {
+               string rotuloHist = (zh.oferta ? "T " : "C ") + IntegerToString(zh.toques) +
+                                   "t" + (zh.valida ? "" : " x");
+               DesenharTexto(nomeHist + "_TXT", zh.primeira, zh.alto, rotuloHist,
+                             zh.oferta ? clrIndianRed : clrSeaGreen);
+              }
            }
         }
 
@@ -635,11 +743,11 @@ int OnCalculate(const int rates_total,
             DesenharRetangulo(base, z.primeira, fim, z.baixo, z.alto,
                               oferta ? InpCorOferta : InpCorDemanda);
             int idade = ultimaFechada - z.indiceUltimo;
-            string rotulo = (oferta ? "TETO " : "CHAO ") +
+            string rotulo = (oferta ? "T " : "C ") +
                             DoubleToString(z.baixo, _Digits) + "-" +
                             DoubleToString(z.alto, _Digits) +
-                            " | toques " + IntegerToString(z.toques) +
-                            " | idade " + IntegerToString(idade);
+                            " | " + IntegerToString(z.toques) + "t | " +
+                            IntegerToString(idade) + "v";
             DesenharTexto(base + "_TXT", time[rates_total - 1], z.alto, rotulo,
                           oferta ? InpCorOferta : InpCorDemanda);
             desenhadas++;
@@ -683,52 +791,44 @@ int OnCalculate(const int rates_total,
 
    if(InpMostrarPainel)
      {
-      string dirTexto = (direcao > 0 ? "ALTA" : direcao < 0 ? "QUEDA" : "LATERAL / sem leitura");
-      string painel = "ZonasEscada - mapa, nao e ordem\n";
-      painel += "Direcao maior (" + EnumToString(InpTempoDirecao) + " EMA " +
-                IntegerToString(InpEMARapida) + "/" + IntegerToString(InpEMALenta) + "): " + dirTexto + "\n";
-      painel += "Preco: " + DoubleToString(precoAtual, _Digits) +
-                " | ATR: " + DoubleToString(atr, _Digits) + "\n";
-      if(idxOferta >= 0)
-         painel += "Teto perto: " + DoubleToString(zonas[idxOferta].baixo, _Digits) + "-" +
-                   DoubleToString(zonas[idxOferta].alto, _Digits) +
-                   " (toques " + IntegerToString(zonas[idxOferta].toques) + ")\n";
-      else
-         painel += "Teto perto: nenhum valido\n";
-      if(idxDemanda >= 0)
-         painel += "Chao perto: " + DoubleToString(zonas[idxDemanda].baixo, _Digits) + "-" +
-                   DoubleToString(zonas[idxDemanda].alto, _Digits) +
-                   " (toques " + IntegerToString(zonas[idxDemanda].toques) + ")\n";
-      else
-         painel += "Chao perto: nenhum valido\n";
-      if(temEscada)
-        {
-         painel += "Escada sugerida: " + (escadaVenda ? "VENDA" : "COMPRA") + "\n";
-         painel += "E1 " + DoubleToString(InpLote1, 2) + " em " + DoubleToString(entrada1, _Digits) +
-                   " | E2 " + DoubleToString(InpLote2, 2) + " em " + DoubleToString(entrada2, _Digits) +
-                   " | E3 " + DoubleToString(InpLote3, 2) + " em " + DoubleToString(entrada3, _Digits) + "\n";
-         painel += "Stop " + DoubleToString(stop, _Digits) +
-                   " | Meta " + DoubleToString(meta, _Digits) +
-                   " | Preco medio " + DoubleToString(precoMedio, _Digits) + "\n";
-         painel += "Se TODAS abrirem: risco aprox. " + DoubleToString(risco, 2) +
-                   " | ganho na meta aprox. " + DoubleToString(ganho, 2) + "\n";
-        }
-      else
-         painel += "Escada: sem permissao automatica agora (direcao lateral ou sem zona).\n";
+      string dirTexto = (direcao > 0 ? "ALTA" : direcao < 0 ? "QUEDA" : "LATERAL");
+      color corDir = (direcao > 0 ? clrLimeGreen : direcao < 0 ? clrTomato : clrSilver);
+      g_pN = 0;
+      g_pResumo = "Zonas Escada | " + dirTexto + " | " + veredito;
+      g_pCorResumo = (estadoOperacional == 1 ? clrGold : corDir);
+      PainelLinha("Dir " + StringSubstr(EnumToString(InpTempoDirecao), 7) + " EMA " +
+                  IntegerToString(InpEMARapida) + "/" + IntegerToString(InpEMALenta) + ": " + dirTexto, corDir);
+      PainelLinha("Preco " + DoubleToString(precoAtual, _Digits) + " | ATR " + DoubleToString(atr, _Digits));
+      PainelLinha(idxOferta >= 0 ? "Teto  " + DoubleToString(zonas[idxOferta].baixo, _Digits) + "-" +
+                  DoubleToString(zonas[idxOferta].alto, _Digits) + " (" + IntegerToString(zonas[idxOferta].toques) + "t)"
+                  : "Teto: nenhum valido", InpCorOferta);
+      PainelLinha(idxDemanda >= 0 ? "Chao  " + DoubleToString(zonas[idxDemanda].baixo, _Digits) + "-" +
+                  DoubleToString(zonas[idxDemanda].alto, _Digits) + " (" + IntegerToString(zonas[idxDemanda].toques) + "t)"
+                  : "Chao: nenhum valido", InpCorDemanda);
       double saldoConta = AccountInfoDouble(ACCOUNT_EQUITY);
       if(saldoConta <= 0.0)
          saldoConta = AccountInfoDouble(ACCOUNT_BALANCE);
       double riscoPrincipal = saldoConta * InpRiscoPrincipalPct / 100.0;
       double riscoRepique = saldoConta * InpRiscoRepiquePct / 100.0;
-      painel += "Veredito: " + veredito + "\n";
-      painel += "Qualidade zona escada: " + QualidadeTexto(qualidadeEscada) +
-                " | Risco max principal " + DoubleToString(riscoPrincipal, 2) +
-                " | repique " + DoubleToString(riscoRepique, 2) + "\n";
+      if(temEscada)
+        {
+         PainelLinha("Escada " + (escadaVenda ? "VENDA" : "COMPRA") + " | zona " + QualidadeTexto(qualidadeEscada), InpCorEntrada);
+         PainelLinha("E1 " + DoubleToString(InpLote1, 2) + "@" + DoubleToString(entrada1, _Digits) +
+                     "  E2 " + DoubleToString(InpLote2, 2) + "@" + DoubleToString(entrada2, _Digits) +
+                     "  E3 " + DoubleToString(InpLote3, 2) + "@" + DoubleToString(entrada3, _Digits));
+         PainelLinha("Stop " + DoubleToString(stop, _Digits) + " | Meta " + DoubleToString(meta, _Digits) +
+                     " | PM " + DoubleToString(precoMedio, _Digits));
+         PainelLinha("Risco " + DoubleToString(risco, 2) + " | Ganho " + DoubleToString(ganho, 2));
+        }
+      else
+         PainelLinha("Escada: sem permissao (lateral ou sem zona)");
+      PainelLinha("Risco max: princ. " + DoubleToString(riscoPrincipal, 2) +
+                  " | repique " + DoubleToString(riscoRepique, 2));
       if(temEscada && risco > riscoPrincipal)
-         painel += "ALERTA: risco da escada sugerida acima da trava principal. Reduzir lote ou nao entrar.\n";
-      painel += "Zona confirmada com atraso de " + IntegerToString(InpVelasConfirmacao) +
-                " velas. Confira antes de clicar. Somente demo ate validar.";
-      Comment(painel);
+         PainelLinha("ALERTA: risco acima da trava. Reduza o lote.", clrRed);
+      PainelLinha("T=teto C=chao t=toques v=velas x=rompida", clrDimGray);
+      PainelLinha("Atraso de " + IntegerToString(InpVelasConfirmacao) + " velas. So demo ate validar.", clrDimGray);
+      DesenharPainel();
      }
 
    return rates_total;

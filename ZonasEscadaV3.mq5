@@ -36,7 +36,7 @@
 //| ponto a ponto do passado. Nao usar como backtest do indicador.   |
 //+------------------------------------------------------------------+
 #property copyright "Su + Plauto"
-#property version   "3.05"
+#property version   "3.06"
 #property indicator_chart_window
 #property indicator_buffers 12
 #property indicator_plots   1
@@ -73,6 +73,12 @@ input double InpLote3              = 0.06;     // Lote da entrada 3 (uma largura
 input double InpExtensaoEntrada3   = 1.00;     // Entrada 3: larguras alem da zona
 input double InpFolgaStopLarguras  = 0.50;     // Stop: larguras alem da entrada 3
 input double InpMetaLarguras       = 1.50;     // Meta: larguras a partir da entrada 1
+
+input group "Precisao (teste das recomendacoes)"
+input bool   InpModoPrecisao       = true;     // Zona fina: mediana dos swings (false = uniao, como antes)
+input double InpMetadeMinATR       = 0.15;     // Meia-largura minima da zona (x ATR)
+input double InpMetadeMaxATR       = 0.50;     // Meia-largura maxima da zona (x ATR)
+input bool   InpMostrarDiaAnterior = true;     // Linhas: max/min/fech/ajuste do dia anterior
 
 input group "Historico de zonas"
 input bool   InpMostrarHistorico   = true;     // Mostrar zonas e setas do passado
@@ -136,6 +142,10 @@ struct Zona
    datetime ultima;
    int      indiceUltimo; // indice cronologico do ultimo swing
    bool     valida;
+   double   uniBaixo;     // uniao de todos os swings (usada para decidir ruptura)
+   double   uniAlto;
+   double   ext[16];      // extremos dos ultimos swings (topo p/ teto, fundo p/ chao)
+   int      nExt;
   };
 
 //+------------------------------------------------------------------+
@@ -410,6 +420,15 @@ void AdicionarSwing(Zona &zonas[], bool oferta, double baixo, double alto,
         {
          zonas[i].baixo = MathMin(zonas[i].baixo, baixo);
          zonas[i].alto = MathMax(zonas[i].alto, alto);
+         zonas[i].uniBaixo = zonas[i].baixo;
+         zonas[i].uniAlto = zonas[i].alto;
+         if(zonas[i].nExt >= 16)
+           {
+            for(int k = 1; k < 16; k++)
+               zonas[i].ext[k - 1] = zonas[i].ext[k];
+            zonas[i].nExt = 15;
+           }
+         zonas[i].ext[zonas[i].nExt++] = oferta ? alto : baixo;
          zonas[i].toques++;
          zonas[i].ultima = tempo;
          zonas[i].indiceUltimo = indice;
@@ -425,6 +444,10 @@ void AdicionarSwing(Zona &zonas[], bool oferta, double baixo, double alto,
    zonas[n].primeira = tempo;
    zonas[n].ultima = tempo;
    zonas[n].indiceUltimo = indice;
+   zonas[n].uniBaixo = baixo;
+   zonas[n].uniAlto = alto;
+   zonas[n].ext[0] = oferta ? alto : baixo;
+   zonas[n].nExt = 1;
    zonas[n].indicePrimeiro = indice;
    zonas[n].fimIdx = indice;
    zonas[n].rompida = false;
@@ -524,6 +547,25 @@ int OnCalculate(const int rates_total,
         }
      }
 
+   // Modo precisao: a zona vira o NUCLEO do agrupamento = mediana dos extremos dos
+   // swings, com meia-largura = metade da dispersao, limitada a [min, max] x ATR.
+   // A uniao antiga continua em uniBaixo/uniAlto e decide a ruptura.
+   if(InpModoPrecisao)
+      for(int i = 0; i < ArraySize(zonas); i++)
+        {
+         double v[];
+         ArrayResize(v, zonas[i].nExt);
+         for(int k = 0; k < zonas[i].nExt; k++)
+            v[k] = zonas[i].ext[k];
+         ArraySort(v);
+         int m = zonas[i].nExt;
+         double centro = (m % 2 == 1) ? v[m / 2] : (v[m / 2 - 1] + v[m / 2]) * 0.5;
+         double meia = (v[m - 1] - v[0]) * 0.5;
+         meia = MathMax(InpMetadeMinATR * atr, MathMin(InpMetadeMaxATR * atr, meia));
+         zonas[i].baixo = centro - meia;
+         zonas[i].alto = centro + meia;
+        }
+
    // Validade: idade, largura e fechamento alem da zona depois da confirmacao.
    // Toques = quantas vezes o preco ENTROU na zona (uma visita = varias velas
    // seguidas dentro dela), do primeiro swing ate a ruptura. Faixa lateral longa
@@ -534,8 +576,8 @@ int OnCalculate(const int rates_total,
       zonas[i].fimIdx = ultimaFechada;
       for(int j = MathMax(zonas[i].indiceUltimo + InpVelasConfirmacao, 0); j <= ultimaFechada; j++)
         {
-         if((zonas[i].oferta && close[j] > zonas[i].alto) ||
-            (!zonas[i].oferta && close[j] < zonas[i].baixo))
+         if((zonas[i].oferta && close[j] > zonas[i].uniAlto) ||
+            (!zonas[i].oferta && close[j] < zonas[i].uniBaixo))
            {
             zonas[i].rompida = true;
             zonas[i].fimIdx = j;
@@ -544,7 +586,7 @@ int OnCalculate(const int rates_total,
         }
       zonas[i].valida = !zonas[i].rompida &&
                         ultimaFechada - zonas[i].indiceUltimo <= InpIdadeMaximaVelas &&
-                        Largura(zonas[i]) <= atr * InpLarguraMaximaATR;
+                        (zonas[i].uniAlto - zonas[i].uniBaixo) <= atr * InpLarguraMaximaATR;
 
       int visitas = 0;
       bool dentro = false;
@@ -811,6 +853,9 @@ int OnCalculate(const int rates_total,
             string base = g_prefixo + (oferta ? "OFERTA_" : "DEMANDA_") + IntegerToString(desenhadas);
             DesenharRetangulo(base, z.primeira, fim, z.baixo, z.alto,
                               oferta ? InpCorOferta : InpCorDemanda);
+            if(InpModoPrecisao)
+               DesenharLinha(base + "_L", z.primeira, fim, (z.baixo + z.alto) * 0.5,
+                             oferta ? InpCorOferta : InpCorDemanda, STYLE_SOLID, 1);
             int idade = ultimaFechada - z.indiceUltimo;
             string rotulo = (oferta ? "T " : "C ") +
                             DoubleToString(z.baixo, _Digits) + "-" +
@@ -843,6 +888,25 @@ int OnCalculate(const int rates_total,
                        "STOP @" + DoubleToString(stop, _Digits), InpCorStop);
          DesenharTexto(g_prefixo + "META_TXT", tr, meta,
                        "META @" + DoubleToString(meta, _Digits), InpCorMeta);
+        }
+      if(InpMostrarDiaAnterior)
+        {
+         datetime inicioDia = iTime(_Symbol, PERIOD_D1, 0);
+         datetime trDia = time[rates_total - 1] + PeriodSeconds() * 8;
+         double pd[4];
+         string nd[4] = {"MAX D-1", "MIN D-1", "FECH D-1", "AJUSTE"};
+         pd[0] = iHigh(_Symbol, PERIOD_D1, 1);
+         pd[1] = iLow(_Symbol, PERIOD_D1, 1);
+         pd[2] = iClose(_Symbol, PERIOD_D1, 1);
+         pd[3] = SymbolInfoDouble(_Symbol, SYMBOL_SESSION_PRICE_SETTLEMENT);
+         for(int k = 0; k < 4; k++)
+           {
+            if(pd[k] <= 0.0 || inicioDia <= 0)
+               continue;
+            DesenharLinha(g_prefixo + "DIA" + IntegerToString(k), inicioDia, fim, pd[k], clrSilver, STYLE_DASHDOT);
+            DesenharTexto(g_prefixo + "DIA" + IntegerToString(k) + "_TXT", trDia, pd[k],
+                          nd[k] + " " + DoubleToString(pd[k], _Digits), clrSilver);
+           }
         }
       ChartRedraw(0);
      }

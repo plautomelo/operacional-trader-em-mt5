@@ -36,7 +36,7 @@
 //| ponto a ponto do passado. Nao usar como backtest do indicador.   |
 //+------------------------------------------------------------------+
 #property copyright "Su + Plauto"
-#property version   "3.03"
+#property version   "3.04"
 #property indicator_chart_window
 #property indicator_buffers 12
 #property indicator_plots   1
@@ -127,7 +127,10 @@ struct Zona
    bool     oferta;       // true = teto/oferta; false = chao/demanda
    double   baixo;
    double   alto;
-   int      toques;       // swings agrupados nesta zona
+   int      toques;       // visitas do preco a zona (ver contagem abaixo)
+   int      indicePrimeiro; // indice cronologico do primeiro swing
+   int      fimIdx;       // indice em que a zona foi rompida (ou ultima vela)
+   bool     rompida;      // preco fechou alem da zona
    datetime primeira;
    datetime ultima;
    int      indiceUltimo; // indice cronologico do ultimo swing
@@ -420,6 +423,9 @@ void AdicionarSwing(Zona &zonas[], bool oferta, double baixo, double alto,
    zonas[n].primeira = tempo;
    zonas[n].ultima = tempo;
    zonas[n].indiceUltimo = indice;
+   zonas[n].indicePrimeiro = indice;
+   zonas[n].fimIdx = indice;
+   zonas[n].rompida = false;
    zonas[n].valida = true;
   }
 
@@ -517,21 +523,37 @@ int OnCalculate(const int rates_total,
      }
 
    // Validade: idade, largura e fechamento alem da zona depois da confirmacao.
+   // Toques = quantas vezes o preco ENTROU na zona (uma visita = varias velas
+   // seguidas dentro dela), do primeiro swing ate a ruptura. Faixa lateral longa
+   // tem muitas visitas mesmo com poucos swings.
    for(int i = 0; i < ArraySize(zonas); i++)
      {
-      zonas[i].valida = true;
-      if(ultimaFechada - zonas[i].indiceUltimo > InpIdadeMaximaVelas)
-         zonas[i].valida = false;
-      if(Largura(zonas[i]) > atr * InpLarguraMaximaATR)
-         zonas[i].valida = false;
-      int confirmadoEm = zonas[i].indiceUltimo + InpVelasConfirmacao;
-      for(int j = MathMax(confirmadoEm, 0); j <= ultimaFechada && zonas[i].valida; j++)
+      zonas[i].rompida = false;
+      zonas[i].fimIdx = ultimaFechada;
+      for(int j = MathMax(zonas[i].indiceUltimo + InpVelasConfirmacao, 0); j <= ultimaFechada; j++)
         {
-         if(zonas[i].oferta && close[j] > zonas[i].alto)
-            zonas[i].valida = false;
-         if(!zonas[i].oferta && close[j] < zonas[i].baixo)
-            zonas[i].valida = false;
+         if((zonas[i].oferta && close[j] > zonas[i].alto) ||
+            (!zonas[i].oferta && close[j] < zonas[i].baixo))
+           {
+            zonas[i].rompida = true;
+            zonas[i].fimIdx = j;
+            break;
+           }
         }
+      zonas[i].valida = !zonas[i].rompida &&
+                        ultimaFechada - zonas[i].indiceUltimo <= InpIdadeMaximaVelas &&
+                        Largura(zonas[i]) <= atr * InpLarguraMaximaATR;
+
+      int visitas = 0;
+      bool dentro = false;
+      for(int j = MathMax(zonas[i].indicePrimeiro, 0); j <= zonas[i].fimIdx; j++)
+        {
+         bool toca = (low[j] <= zonas[i].alto && high[j] >= zonas[i].baixo);
+         if(toca && !dentro)
+            visitas++;
+         dentro = toca;
+        }
+      zonas[i].toques = MathMax(zonas[i].toques, visitas);
      }
 
    // Zona de oferta mais proxima acima (ou contendo) o preco; demanda abaixo.
@@ -693,14 +715,16 @@ int OnCalculate(const int rates_total,
             if(zh.oferta && histOferta >= InpMaxZonasHistorico) continue;
             if(!zh.oferta && histDemanda >= InpMaxZonasHistorico) continue;
             if(zh.oferta) histOferta++; else histDemanda++;
-            datetime fimHist = zh.valida ? fim : zh.ultima + PeriodSeconds() * 12;
+            datetime fimHist = zh.valida ? fim :
+                               (zh.rompida ? time[zh.fimIdx] : zh.ultima + PeriodSeconds() * 12);
             string nomeHist = g_prefixo + "HIST_" + IntegerToString(i);
             DesenharRetangulo(nomeHist, zh.primeira, fimHist, zh.baixo, zh.alto,
-                              zh.oferta ? clrMaroon : clrDarkGreen);
-            ObjectSetInteger(0, nomeHist, OBJPROP_FILL, false);
+                              zh.oferta ? C'70,30,30' : C'25,60,40');
+            ObjectSetInteger(0, nomeHist, OBJPROP_FILL, !zh.valida); // rompida/velha: faixa esmaecida
             ObjectSetInteger(0, nomeHist, OBJPROP_STYLE, STYLE_DOT);
             ObjectSetInteger(0, nomeHist, OBJPROP_WIDTH, 1);
-            if(InpTextoHistorico)
+            // rotulo: sempre nas zonas fortes (ex.: faixa lateral com muitas visitas)
+            if(InpTextoHistorico || zh.toques >= InpToquesZonaForte)
               {
                string rotuloHist = (zh.oferta ? "T " : "C ") + IntegerToString(zh.toques) +
                                    "t" + (zh.valida ? "" : " x");
@@ -826,7 +850,7 @@ int OnCalculate(const int rates_total,
                   " | repique " + DoubleToString(riscoRepique, 2));
       if(temEscada && risco > riscoPrincipal)
          PainelLinha("ALERTA: risco acima da trava. Reduza o lote.", clrRed);
-      PainelLinha("T=teto C=chao t=toques v=velas x=rompida", clrDimGray);
+      PainelLinha("T=teto C=chao t=visitas v=velas x=rompida", clrDimGray);
       PainelLinha("Atraso de " + IntegerToString(InpVelasConfirmacao) + " velas. So demo ate validar.", clrDimGray);
       DesenharPainel();
      }

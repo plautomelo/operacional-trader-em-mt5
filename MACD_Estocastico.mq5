@@ -31,7 +31,7 @@
 //|  6 evento (+1 compra, -1 venda, 0 nada; barra fechada)           |
 //+------------------------------------------------------------------+
 #property copyright "Plauto"
-#property version   "1.00"
+#property version   "1.10"
 #property indicator_separate_window
 #property indicator_buffers 7
 #property indicator_plots   6
@@ -69,6 +69,11 @@ input int                InpRapida   = 12;            // EMA rapida
 input int                InpLenta    = 26;            // EMA lenta
 input int                InpSinal    = 9;             // Media do sinal
 input ENUM_APPLIED_PRICE InpPreco    = PRICE_CLOSE;   // Preco
+
+input group "Niveis fixos (como no video: duas linhas horizontais)"
+input bool   InpNiveisFixos = false;   // true = usa as duas linhas fixas abaixo
+input double InpFixoSup     = 1.0;     // Linha superior (ouro M1: ajuste olhando o historico)
+input double InpFixoInf     = -1.0;    // Linha inferior
 
 input group "Niveis adaptativos"
 input int    InpJanela     = 200;     // Barras anteriores usadas nos niveis
@@ -175,11 +180,22 @@ int OnCalculate(const int rates_total,
          continue;
 
       // Niveis usam so as barras ANTERIORES (i-InpJanela .. i-1): sem olhar o futuro.
-      for(int k = 0; k < InpJanela; k++)
-         janela[k] = BufMacd[i - 1 - k];
-      ArraySort(janela);
-      BufSup[i] = janela[idxSup];
-      BufInf[i] = janela[idxInf];
+      if(!InpNiveisFixos)
+        {
+         for(int k = 0; k < InpJanela; k++)
+            janela[k] = BufMacd[i - 1 - k];
+         ArraySort(janela);
+        }
+      if(InpNiveisFixos)
+        {
+         BufSup[i] = InpFixoSup;
+         BufInf[i] = InpFixoInf;
+        }
+      else
+        {
+         BufSup[i] = janela[idxSup];
+         BufInf[i] = janela[idxInf];
+        }
 
       // Esgotamento: esticou alem do nivel na barra anterior e voltou para dentro agora.
       if(i > g_primeiro && BufSup[i - 1] != EMPTY_VALUE)
